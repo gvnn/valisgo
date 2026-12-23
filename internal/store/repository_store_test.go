@@ -53,3 +53,32 @@ func TestRepositoryStore_GetByNameAndRegistryID(t *testing.T) {
 		}
 	})
 }
+
+func TestRepositoryStore_VirtualMembersPriorityOrder(t *testing.T) {
+	testutil.RunInTransaction(t, func(tx *gorm.DB) {
+		registry := &domain.Registry{Name: "test-registry-virt", Format: domain.FormatPyPI}
+		tx.Create(registry)
+
+		localRepo := &domain.Repository{Name: "local", RegistryID: registry.ID, Type: domain.RepositoryTypeLocal}
+		proxyRepo := &domain.Repository{Name: "proxy", RegistryID: registry.ID, Type: domain.RepositoryTypeProxy, UpstreamURL: "https://pypi.org"}
+		virtualRepo := &domain.Repository{Name: "virtual", RegistryID: registry.ID, Type: domain.RepositoryTypeVirtual}
+		tx.Create(localRepo)
+		tx.Create(proxyRepo)
+		tx.Create(virtualRepo)
+
+		tx.Create(&domain.VirtualRepoMember{VirtualRepoID: virtualRepo.ID, MemberRepoID: proxyRepo.ID, Priority: 2})
+		tx.Create(&domain.VirtualRepoMember{VirtualRepoID: virtualRepo.ID, MemberRepoID: localRepo.ID, Priority: 1})
+
+		s := store.NewRepositoryStore(tx)
+		got, err := s.GetByNameAndRegistryID("virtual", registry.ID)
+		if err != nil {
+			t.Fatalf("GetByNameAndRegistryID failed: %v", err)
+		}
+		if len(got.VirtualMembers) != 2 {
+			t.Fatalf("expected 2 virtual members, got %d", len(got.VirtualMembers))
+		}
+		if got.VirtualMembers[0].MemberRepoID != localRepo.ID || got.VirtualMembers[1].MemberRepoID != proxyRepo.ID {
+			t.Fatalf("expected priority 1 (local) before priority 2 (proxy), got %+v", got.VirtualMembers)
+		}
+	})
+}
