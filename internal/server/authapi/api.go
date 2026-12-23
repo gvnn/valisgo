@@ -4,12 +4,38 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"valisgo/internal/auth"
 
 	"github.com/go-chi/chi/v5"
 )
+
+const defaultReturnTo = "/browse"
+
+// sanitizeReturnTo allows only relative local paths (starting with a single "/").
+// Any external URL, protocol-relative URL, backslash path, or control character
+// falls back to defaultReturnTo.
+func sanitizeReturnTo(raw string) string {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return defaultReturnTo
+	}
+	if strings.ContainsRune(raw, '\\') {
+		return defaultReturnTo
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return defaultReturnTo
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+		return defaultReturnTo
+	}
+	return raw
+}
 
 // isSecure reports whether the request arrived over HTTPS, accounting for a
 // TLS-terminating proxy that forwards plaintext HTTP with X-Forwarded-Proto.
@@ -53,10 +79,7 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	returnTo := r.URL.Query().Get("return_to")
-	if returnTo == "" {
-		returnTo = "/browse"
-	}
+	returnTo := sanitizeReturnTo(r.URL.Query().Get("return_to"))
 	http.SetCookie(w, &http.Cookie{
 		Name:     "oauth_return_to",
 		Value:    returnTo,
@@ -131,9 +154,9 @@ func (a *API) handleCallback(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 	})
 
-	returnTo := "/browse"
-	if cookie, err := r.Cookie("oauth_return_to"); err == nil && cookie.Value != "" {
-		returnTo = cookie.Value
+	returnTo := defaultReturnTo
+	if cookie, err := r.Cookie("oauth_return_to"); err == nil {
+		returnTo = sanitizeReturnTo(cookie.Value)
 	}
 
 	// Clear return_to cookie
