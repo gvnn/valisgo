@@ -72,6 +72,7 @@ Small, independent fixes that do not need to wait for the storage redesign. Each
 - [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`) and implement Workload Identity Federation (`--wif-file`, `--wif-env`) for CI. Both flags are already exposed but do nothing.
 - [ ] Accept tokens as HTTP Basic passwords (with a `WWW-Authenticate` challenge) so `pip`, `npm`, and later Maven and Docker can authenticate in CI without the local proxy.
 - [ ] Add an append-only audit log recording who published, deleted, or modified repositories/artifacts.
+- [ ] Add a download log recording user or CI identity, package, version, repository, time, and client IP, with configurable retention. Depends on keeping verified OIDC claims. Start collecting early: download history cannot be reconstructed after an incident.
 
 ### 5. Management API & v0.1.0 Release
 - [ ] Complete CRUD endpoints for registries, repositories, and virtual repo members (members can only be created by the seed script today). Validate names, formats, types, and upstream URLs; reject unsupported combinations such as Generic `proxy` or nested virtual repos; and stop decoding requests straight into the database model, which lets clients set `ID`.
@@ -111,6 +112,7 @@ This is the core replacement for Xray and IQ Server, built directly into Valisgo
 - [ ] Quarantine state for blocked artifacts and time-boxed waivers (VEX) with audit logs.
 - [ ] Automatic re-evaluation when advisory feeds update, plus webhook notifications.
 - [ ] Impact search ("find every repo/package using CVE-X, PURL-Y, or license-Z") across API, CLI, and UI, with SARIF output for CI.
+- [ ] "Who is exposed" report for a package version, version range, or CVE, combining the download log, application SBOMs, and (once available) build info. It must work by package and version alone, since a zero-day may not have a CVE or advisory yet. Present download counts as an estimate: one download can reach many machines, and local caches or direct downloads bypass Valisgo.
 
 ---
 
@@ -132,6 +134,7 @@ Add the remaining major formats in order of demand:
 Features needed to run Valisgo as a company-wide artifact hub:
 
 - [ ] **Build Info & Promotion** — record which artifacts a CI build produced and consumed; promote artifacts across repos (`dev` -> `staging` -> `release`) gated by passing security and license policies.
+- [ ] **Deployment Records** — let CI/CD pipelines and Kubernetes report which artifacts are deployed where, so the exposure report can count affected systems rather than only downloads and builds.
 - [ ] **Retention & Garbage Collection** — policies to prune old versions/snapshots and expire unused proxy cache entries (basic blob GC lands in Phase 1).
 - [ ] **Web UI Upgrade** — searchable artifact browser, SBOM & dependency tree viewer, vulnerability/license dashboards, policy editor, and quarantine approval queue.
 - [ ] **Observability & Operations** — Prometheus metrics, OpenTelemetry tracing, stateless horizontal scaling (separate API and worker modes, Casbin policy reload across replicas), and repository replication/federation.
