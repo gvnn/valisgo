@@ -53,7 +53,8 @@ Small, independent fixes that do not need to wait for the storage redesign. Each
 
 ### 3. Proxy, Virtual Repo & Server Hardening
 - [x] Fix `FallbackResponseWriter` header isolation on 404 fallback and remove unused `internal/server/registries/fallback.go`.
-- [ ] Prevent dependency confusion in virtual repos so local/private packages shadow downstream proxies and fail closed on local member errors (PyPI, npm, Go), proven with `TestPublicPackageCannotOverridePrivatePackage`.
+- [x] Prevent dependency confusion in virtual repos so local/private packages shadow downstream proxies and fail closed on local member errors (PyPI, npm, Go), proven with `TestPublicPackageCannotOverridePrivatePackage`.
+- [ ] Add reserved package names and prefixes (e.g. `@acme/*`, `acme-*`, `go.acme.com/*`) that virtual repos never look up through a proxy. Today only names already published locally are protected, so unpublished private names, including new Go major versions such as `go.acme.com/lib/v2`, are still sent upstream.
 - [ ] Harden `valisgo-cli proxy` against CSRF/DNS rebinding: allow only loopback `Host` values and reject foreign `Origin` headers.
 - [ ] Return `404` on Go `/sumdb/.../supported` probes so `GOSUMDB` verification works through Valisgo without forcing `GOSUMDB=off`.
 - [ ] Block private and link-local/metadata IPs on upstream proxy connections and redirects (SSRF defense), with an explicit allowlist for internal upstreams.

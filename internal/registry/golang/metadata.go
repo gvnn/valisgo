@@ -11,6 +11,8 @@ import (
 	"valisgo/internal/domain"
 )
 
+var errNotFound = errors.New("not found")
+
 func (p *GoProtocol) handleListVersions(w http.ResponseWriter, req *http.Request, modulePath string) {
 	repo := domain.RepositoryFromContext(req.Context())
 	reg := domain.RegistryFromContext(req.Context())
@@ -31,7 +33,7 @@ func (p *GoProtocol) handleListVersions(w http.ResponseWriter, req *http.Request
 		err = errors.New("unsupported repository type")
 	}
 
-	if err != nil && err.Error() == "not found" {
+	if errors.Is(err, errNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -62,7 +64,7 @@ func (p *GoProtocol) localListVersions(req *http.Request, repo *domain.Repositor
 		return nil, err
 	}
 	if pkg == nil {
-		return nil, errors.New("not found")
+		return nil, errNotFound
 	}
 
 	files, err := p.packageFileStore.ListByPackage(pkg.ID)
@@ -104,6 +106,9 @@ func (p *GoProtocol) virtualListVersions(req *http.Request, reg *domain.Registry
 			content, err = p.proxyListVersions(req, &member.MemberRepo, modulePath)
 		} else {
 			content, err = p.localListVersions(req, &member.MemberRepo, modulePath)
+			if err != nil && !errors.Is(err, errNotFound) {
+				return nil, err
+			}
 		}
 
 		if err != nil {
@@ -119,7 +124,7 @@ func (p *GoProtocol) virtualListVersions(req *http.Request, reg *domain.Registry
 	}
 
 	if len(versions) == 0 {
-		return nil, errors.New("not found")
+		return nil, errNotFound
 	}
 
 	return []byte(strings.Join(versions, "\n")), nil
@@ -142,7 +147,7 @@ func (p *GoProtocol) handleVersionInfo(w http.ResponseWriter, req *http.Request,
 		err = errors.New("unsupported repository type")
 	}
 
-	if err != nil && err.Error() == "not found" {
+	if errors.Is(err, errNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -173,7 +178,7 @@ func (p *GoProtocol) localVersionInfo(req *http.Request, repo *domain.Repository
 		return nil, err
 	}
 	if pkg == nil {
-		return nil, errors.New("not found")
+		return nil, errNotFound
 	}
 
 	files, err := p.packageFileStore.ListByPackage(pkg.ID)
@@ -190,7 +195,7 @@ func (p *GoProtocol) localVersionInfo(req *http.Request, repo *domain.Repository
 	}
 
 	if modFile == nil {
-		return nil, errors.New("not found")
+		return nil, errNotFound
 	}
 
 	info := VersionInfo{
@@ -210,6 +215,9 @@ func (p *GoProtocol) virtualVersionInfo(req *http.Request, repo *domain.Reposito
 			content, err = p.proxyVersionInfo(req, &member.MemberRepo, modulePath, version)
 		} else {
 			content, err = p.localVersionInfo(req, &member.MemberRepo, modulePath, version)
+			if err != nil && !errors.Is(err, errNotFound) {
+				return nil, err
+			}
 		}
 
 		if err == nil {
@@ -217,5 +225,5 @@ func (p *GoProtocol) virtualVersionInfo(req *http.Request, repo *domain.Reposito
 		}
 	}
 
-	return nil, errors.New("not found")
+	return nil, errNotFound
 }
