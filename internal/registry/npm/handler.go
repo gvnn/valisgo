@@ -2,6 +2,7 @@ package npm
 
 import (
 	"fmt"
+	"path"
 
 	"valisgo/internal/artifact"
 	"valisgo/internal/domain"
@@ -43,15 +44,14 @@ func (p *NPMProtocol) MountRoutes() chi.Router {
 
 var downloadHeaders = map[string]string{"Content-Type": "application/octet-stream"}
 
-// newFile describes a tarball. Tarballs are stored by filename alone, so they
-// have to be unique across the whole repository.
+// newFile describes a tarball. The storage key includes the package, because
+// different packages can have the same tarball name (@a/core and @b/core).
 func newFile(repoID, packageID uint, pkgName, filename string) artifact.File {
 	return artifact.File{
-		RepositoryID:       repoID,
-		PackageID:          packageID,
-		Version:            extractVersion(filename, pkgName),
-		Filename:           filename,
-		BlobKey:            fmt.Sprintf("%d/%s", repoID, filename),
-		UniqueInRepository: true,
+		RepositoryID: repoID,
+		PackageID:    packageID,
+		Version:      extractVersion(filename, pkgName),
+		Filename:     storedFilename(pkgName, filename),
+		BlobKey:      fmt.Sprintf("%d/%s/-/%s", repoID, pkgName, path.Base(filename)),
 	}
 }

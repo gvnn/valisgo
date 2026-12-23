@@ -78,6 +78,11 @@ func TestGetPackageName(t *testing.T) {
 			url:      "/@babel/core",
 			expected: "@babel/core",
 		},
+		{
+			name:     "scoped package with encoded slash",
+			url:      "/@babel%2fcore",
+			expected: "@babel/core",
+		},
 	}
 
 	for _, tt := range tests {
@@ -85,17 +90,17 @@ func TestGetPackageName(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.url, nil)
 			r := chi.NewRouter()
 			var result string
-			
+
 			r.Get("/{package}", func(w http.ResponseWriter, r *http.Request) {
 				result = getPackageName(r)
 			})
 			r.Get("/@{scope}/{package}", func(w http.ResponseWriter, r *http.Request) {
 				result = getPackageName(r)
 			})
-			
+
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
-			
+
 			if result != tt.expected {
 				t.Errorf("getPackageName() = %q; want %q", result, tt.expected)
 			}

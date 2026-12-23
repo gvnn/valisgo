@@ -158,23 +158,28 @@ func (p *NPMProtocol) localMetadata(req *http.Request, reg *domain.Registry, rep
 	versions := make(map[string]VersionMetadata)
 	latestVersion := ""
 	for _, f := range files {
+		version := f.Version
+		if version == "unknown" {
+			// Scoped packages used to be recorded without their version.
+			version = extractVersion(f.Filename, pkgName)
+		}
 		vURL := url.URL{
 			Scheme: scheme,
 			Host:   getHost(req),
-			Path:   path.Join("/registries", reg.Name, "repositories", repo.Name, pkgName, "-", f.Filename),
+			Path:   path.Join("/registries", reg.Name, "repositories", repo.Name, pkgName, "-", path.Base(f.Filename)),
 		}
 
 		integrity := formatIntegrity(f.Hash)
 
-		versions[f.Version] = VersionMetadata{
+		versions[version] = VersionMetadata{
 			Name:    pkgName,
-			Version: f.Version,
+			Version: version,
 			Dist: Dist{
 				Tarball:   vURL.String(),
 				Integrity: integrity,
 			},
 		}
-		latestVersion = f.Version // simple approach: last processed is latest
+		latestVersion = version // simple approach: last processed is latest
 	}
 
 	meta := PackageMetadata{

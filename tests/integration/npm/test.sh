@@ -21,21 +21,30 @@ cd tests/integration/npm/dummy-pkg
 npm version patch
 npm publish --registry="$LOCAL_URL"
 
+echo "Publishing scoped package..."
+cd ../scoped-pkg
+npm version patch
+npm publish --registry="$LOCAL_URL"
+
 echo "Installing real package from proxy..."
 mkdir -p ../workspace && cd ../workspace
 rm -rf node_modules package.json package-lock.json
 npm init -y
 
-# We will test npm install using the proxy
-npm install is-odd --registry="$PROXY_URL"
+# Third-party packages are pinned and never run install scripts, because the test
+# only needs to download them.
+SCOPED_PKG="@babel/helper-validator-identifier@8.1.8"
 
-echo "Installing dummy package from local..."
-npm install my-dummy-pkg --registry="$LOCAL_URL"
+# We will test npm install using the proxy
+npm install --ignore-scripts is-odd@3.0.1 "$SCOPED_PKG" --registry="$PROXY_URL"
+
+echo "Installing dummy packages from local..."
+npm install --ignore-scripts my-dummy-pkg @valisgo-test/scoped-pkg --registry="$LOCAL_URL"
 
 echo "Installing packages from virtual..."
 mkdir -p ../virtual-workspace && cd ../virtual-workspace
 rm -rf node_modules package.json package-lock.json
 npm init -y
-npm install is-number my-dummy-pkg --registry="$VIRTUAL_URL"
+npm install --ignore-scripts is-number@7.0.0 my-dummy-pkg "$SCOPED_PKG" @valisgo-test/scoped-pkg --registry="$VIRTUAL_URL"
 
 echo "Integration test completed successfully!"

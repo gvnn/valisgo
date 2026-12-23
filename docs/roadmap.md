@@ -13,7 +13,7 @@ Working today:
 - Simple read-only web UI (`/browse`).
 - PostgreSQL + Atlas migrations, local filesystem blob storage, and CI running unit + end-to-end protocol tests.
 
-Known to be broken today: scoped npm packages, immutability of published npm/Go/PyPI files, and any authorization beyond "has a valid token". See Phase 1.
+Known to be missing today: any authorization beyond "has a valid token". See Phase 1.
 
 ---
 
@@ -33,12 +33,12 @@ Fix existing integrity, security, and correctness gaps across the four current p
 ### 1. Fix First: Broken Behavior in Shipped Protocols
 Small, independent fixes that do not need to wait for the storage redesign. Each needs a regression test.
 
-- [ ] Stop overwriting published files. No race is needed today: republishing an existing npm version replaces the blob and returns `201`; Go replaces the blob and then returns `500`; and a PyPI upload for package `evil` can replace a file belonging to package `victim` by reusing its filename. Return `409` before touching storage, and never delete a pre-existing blob on rollback (PyPI, Generic).
-- [ ] Fix scoped npm packages. Clients request metadata as `/@scope%2fname`, which returns `400`, so scoped installs fail through every repository type. Scoped publishes also return `201` but store the version as `unknown`, and the tarball then returns `404`. Add a scoped package to the npm integration test.
+- [x] Stop overwriting published files (simultaneous uploads can still race until content-addressed storage lands). No race is needed today: republishing an existing npm version replaces the blob and returns `201`; Go replaces the blob and then returns `500`; and a PyPI upload for package `evil` can replace a file belonging to package `victim` by reusing its filename. Return `409` before touching storage, and never delete a pre-existing blob on rollback (PyPI, Generic).
+- [x] Fix scoped npm packages. Clients request metadata as `/@scope%2fname`, which returns `400`, so scoped installs fail through every repository type. Scoped publishes also return `201` but store the version as `unknown`, and the tarball then returns `404`. Add a scoped package to the npm integration test.
 - [ ] Map upstream metadata errors correctly: a missing package upstream currently returns `500` (npm, Go) or `502` (PyPI) instead of `404`, which breaks client fallback such as `GOPROXY=valisgo,direct`.
 - [ ] Implement Go `/@latest` (currently `400`), needed for modules without tagged versions, in all three repository types.
 - [ ] Return errors for npm uploads that fail or do nothing. Storage and database failures are logged but still answer `201`, as do `npm deprecate`-style requests without attachments.
-- [ ] Validate uploads against their target: npm payload name must match the URL, and PyPI filenames must match the declared name and version.
+- [x] Validate uploads against their target: npm payload name must match the URL, and PyPI filenames must match the declared name and version.
 - [ ] Block uploads to `proxy` repositories in PyPI, npm, and Generic (only Go does this today).
 - [ ] Persist rotated refresh tokens in `valisgo-cli proxy`. The keyring is only written at login, so providers that rotate refresh tokens can force a new login after the proxy restarts.
 

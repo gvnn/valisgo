@@ -39,7 +39,7 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	// Check every attachment before storing any, so that a conflict rejects the
 	// whole publish.
 	for filename := range payload.Attachments {
-		existing, err := p.artifacts.Find(newFile(repo.ID, 0, pkgName, filename))
+		existing, err := p.findFile(repo.ID, pkgName, filename)
 		if registry.HandleInternalError(w, err) {
 			return
 		}
