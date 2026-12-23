@@ -60,6 +60,12 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if err := validatePublish(req, &payload); err != nil {
+		slog.Warn("Rejected NPM publish", "error", err, "package", payload.Name, "repository", repo.Name)
+		http.Error(w, fmt.Sprintf(`{"error": %q}`, err.Error()), http.StatusBadRequest)
+		return
+	}
+
 	pkgName := payload.Name
 	normalized := pkgName // For NPM we can just use the name as normalized
 
