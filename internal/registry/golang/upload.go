@@ -1,12 +1,12 @@
 package golang
 
 import (
-	"crypto/sha256"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 
+	"valisgo/internal/artifact"
 	"valisgo/internal/domain"
 	"valisgo/internal/registry"
 
@@ -48,52 +48,21 @@ func (p *GoProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	filename := fmt.Sprintf("%s%s", version, ext)
 	slog.Info("Handling Go module file upload", "repository", repo.Name, "module", modulePath, "version", version, "file", filename)
 
-	pkg, err := p.getOrCreatePackage(req.Context(), repo.ID, modulePath)
-
+	pkg, err := p.artifacts.EnsurePackage(repo.ID, modulePath, modulePath)
 	if registry.HandleInternalError(w, err) {
 		return
 	}
 
-	// Check for an existing file before touching storage so a re-upload cannot
-	// replace a published blob.
-	existing, err := p.packageFileStore.GetByFilenameAndPackage(filename, pkg.ID)
-	if registry.HandleInternalError(w, err) {
-		return
-	}
-	if existing != nil {
+	err = p.artifacts.Publish(req.Context(), newFile(repo.ID, pkg.ID, modulePath, version, filename), req.Body)
+	if errors.Is(err, artifact.ErrExists) {
 		slog.Warn("File already exists", "module", modulePath, "filename", filename, "repository", repo.Name)
-		http.Error(w, "file already exists", http.StatusConflict)
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-
-	blobKey := goBlobKey(repo.ID, modulePath, filename)
-
-	hasher := sha256.New()
-
-	// Create a proxy reader that wraps the request body to count bytes read
-	lr := &lengthReader{r: req.Body}
-	tee := io.TeeReader(lr, hasher)
-
-	if err := p.storage.Put(req.Context(), blobKey, tee); err != nil {
-		slog.Error("Failed to store uploaded file", "filename", filename, "error", err)
-		http.Error(w, "failed to store file", http.StatusInternalServerError)
-		return
+	if err != nil {
+		slog.Error("Failed to publish Go module file", "module", modulePath, "filename", filename, "error", err)
 	}
-
-	hashString := fmt.Sprintf("%x", hasher.Sum(nil))
-
-	pkgFile := &domain.PackageFile{
-		PackageID: pkg.ID,
-		Version:   version,
-		Filename:  filename,
-		Hash:      hashString,
-		Size:      lr.size,
-		BlobKey:   blobKey,
-	}
-
-	if err := p.packageFileStore.Create(pkgFile); err != nil {
-		slog.Error("Failed to save file metadata", "error", err)
-		http.Error(w, "failed to save metadata", http.StatusInternalServerError)
+	if registry.HandleInternalError(w, err) {
 		return
 	}
 

@@ -1,15 +1,15 @@
 package file
 
 import (
-	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
 
+	"valisgo/internal/artifact"
 	"valisgo/internal/domain"
 	"valisgo/internal/registry"
 	"valisgo/internal/storage"
@@ -18,16 +18,17 @@ import (
 )
 
 type FileProtocol struct {
-	packageStore     domain.PackageStore
 	packageFileStore domain.PackageFileStore
-	storage          storage.Storage
+	artifacts        *artifact.Service
 }
+
+// rootPackage holds every file of a repository, since generic files have no package.
+const rootPackage = "root"
 
 func NewFileProtocol(packageStore domain.PackageStore, packageFileStore domain.PackageFileStore, storage storage.Storage) *FileProtocol {
 	return &FileProtocol{
-		packageStore:     packageStore,
 		packageFileStore: packageFileStore,
-		storage:          storage,
+		artifacts:        artifact.NewService(packageStore, packageFileStore, storage, nil),
 	}
 }
 
@@ -66,68 +67,10 @@ func (p *FileProtocol) handleDownload(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	reader, err := p.storage.Get(req.Context(), pkgFile.BlobKey)
-
-	if err != nil {
-		http.Error(w, "failed to read file from storage", http.StatusInternalServerError)
-		return
-	}
-
-	defer reader.Close()
-
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", pkgFile.Size))
-	io.Copy(w, reader)
-}
-
-func (p *FileProtocol) getOrCreateRootPackage(ctx context.Context, repoID uint) (*domain.Package, error) {
-	pkgName := "root"
-	pkg, err := p.packageStore.GetByNormalizedNameAndRepository(pkgName, repoID)
-
-	if err != nil {
-		return nil, fmt.Errorf("internal error fetching root package: %w", err)
-	}
-
-	if pkg != nil {
-		return pkg, nil
-	}
-
-	newPkg := &domain.Package{
-		Name:           pkgName,
-		NormalizedName: pkgName,
-		RepositoryID:   repoID,
-	}
-
-	err = p.packageStore.Create(newPkg)
-
-	if err == nil {
-		return newPkg, nil
-	}
-
-	existing, errGet := p.packageStore.GetByNormalizedNameAndRepository(pkgName, repoID)
-
-	if errGet == nil && existing != nil {
-		return existing, nil
-	}
-
-	return nil, fmt.Errorf("failed to create root package: %w", err)
-}
-
-type countTeeReader struct {
-	r io.Reader
-	w io.Writer
-	n int64
-}
-
-func (c *countTeeReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	if n > 0 {
-		c.n += int64(n)
-		if _, wErr := c.w.Write(p[:n]); wErr != nil {
-			return n, wErr
-		}
-	}
-	return n, err
+	p.artifacts.Serve(w, req, pkgFile, map[string]string{
+		"Content-Type":   "application/octet-stream",
+		"Content-Length": fmt.Sprintf("%d", pkgFile.Size),
+	})
 }
 
 func extractPayload(req *http.Request, filePath string) (io.ReadCloser, string, error) {
@@ -151,39 +94,6 @@ func extractPayload(req *http.Request, filePath string) (io.ReadCloser, string, 
 		filePath += header.Filename
 	}
 	return file, filePath, nil
-}
-
-func (p *FileProtocol) storeFileAndMetadata(ctx context.Context, repoID, pkgID uint, filePath string, reader io.Reader) error {
-	hasher := sha256.New()
-	ctr := &countTeeReader{
-		r: reader,
-		w: hasher,
-	}
-
-	blobKey := fmt.Sprintf("%d/%s", repoID, filePath)
-
-	if err := p.storage.Put(ctx, blobKey, ctr); err != nil {
-		return fmt.Errorf("failed to store file: %w", err)
-	}
-
-	hashString := fmt.Sprintf("%x", hasher.Sum(nil))
-
-	pkgFile := &domain.PackageFile{
-		PackageID: pkgID,
-		Version:   "latest",
-		Filename:  filePath,
-		Hash:      hashString,
-		Size:      ctr.n,
-		BlobKey:   blobKey,
-	}
-
-	if err := p.packageFileStore.Create(pkgFile); err != nil {
-		// Keep the blob: a concurrent upload of the same path may already have
-		// published this key, and an unused blob is safer than a missing one.
-		return fmt.Errorf("failed to save file metadata: %w", err)
-	}
-
-	return nil
 }
 
 // isCleanPath reports whether a path has a single spelling, so that two paths
@@ -221,23 +131,29 @@ func (p *FileProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	pkg, err := p.getOrCreateRootPackage(req.Context(), repo.ID)
+	pkg, err := p.artifacts.EnsurePackage(repo.ID, rootPackage, rootPackage)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		slog.Error("Failed to get or create root package", "error", err)
 	}
-
-	pkgFile, err := p.packageFileStore.GetByFilenameAndPackage(finalFilePath, pkg.ID)
 	if registry.HandleInternalError(w, err) {
 		return
 	}
-	if pkgFile != nil {
-		http.Error(w, "file already exists", http.StatusConflict)
+
+	err = p.artifacts.Publish(req.Context(), artifact.File{
+		RepositoryID: repo.ID,
+		PackageID:    pkg.ID,
+		Version:      "latest",
+		Filename:     finalFilePath,
+		BlobKey:      fmt.Sprintf("%d/%s", repo.ID, finalFilePath),
+	}, reader)
+	if errors.Is(err, artifact.ErrExists) {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-
-	if err := p.storeFileAndMetadata(req.Context(), repo.ID, pkg.ID, finalFilePath, reader); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err != nil {
+		slog.Error("Failed to publish file", "path", finalFilePath, "error", err)
+	}
+	if registry.HandleInternalError(w, err) {
 		return
 	}
 
