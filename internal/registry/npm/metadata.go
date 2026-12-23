@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,11 @@ import (
 	"strings"
 
 	"valisgo/internal/domain"
+)
+
+var (
+	errInvalidPackageName = errors.New("invalid package name")
+	errBadGateway         = errors.New("bad gateway")
 )
 
 func (p *NPMProtocol) handleMetadata(w http.ResponseWriter, req *http.Request) {
@@ -38,6 +44,11 @@ func (p *NPMProtocol) handleMetadata(w http.ResponseWriter, req *http.Request) {
 		slog.Error("Failed to fetch package metadata", "error", err, "package", pkgName, "repository", repo.Name)
 	}
 
+	if err != nil && errors.Is(err, errInvalidPackageName) {
+		http.Error(w, `{"error": "invalid package name"}`, http.StatusBadRequest)
+		return
+	}
+
 	if err != nil && err.Error() == "not found" {
 		http.Error(w, `{"error": "not found"}`, http.StatusNotFound)
 		return
@@ -52,7 +63,7 @@ func (p *NPMProtocol) handleMetadata(w http.ResponseWriter, req *http.Request) {
 	w.Write(content)
 }
 
-func (p *NPMProtocol) proxyMetadata(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName string) ([]byte, error) {
+func (p *NPMProtocol) fetchUpstreamMetadata(ctx context.Context, repo *domain.Repository, pkgName string) (map[string]interface{}, string, error) {
 	upstreamURL := fmt.Sprintf("%s/%s", strings.TrimSuffix(repo.UpstreamURL, "/"), pkgName)
 	cacheKey := fmt.Sprintf("metadata/%d/npm/%s", repo.ID, pkgName)
 
@@ -62,16 +73,28 @@ func (p *NPMProtocol) proxyMetadata(req *http.Request, reg *domain.Registry, rep
 		"Accept": "application/json",
 	}
 
-	content, err := p.cacheService.FetchMetadata(req.Context(), cacheKey, upstreamURL, headers)
+	content, err := p.cacheService.FetchMetadata(ctx, cacheKey, upstreamURL, headers)
 	if err != nil {
 		slog.Error("Failed to fetch upstream metadata", "error", err, "upstreamURL", upstreamURL)
-		return nil, fmt.Errorf("bad gateway")
+		return nil, "", errBadGateway
 	}
 
-	// Rewrite dist.tarball URLs
 	var meta map[string]interface{}
 	if err := json.Unmarshal(content, &meta); err != nil {
-		return nil, fmt.Errorf("bad upstream json")
+		return nil, "", fmt.Errorf("bad upstream json")
+	}
+
+	return meta, upstreamURL, nil
+}
+
+func (p *NPMProtocol) proxyMetadata(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName string) ([]byte, error) {
+	if !isValidPackageName(pkgName) {
+		return nil, errInvalidPackageName
+	}
+
+	meta, _, err := p.fetchUpstreamMetadata(req.Context(), repo, pkgName)
+	if err != nil {
+		return nil, err
 	}
 
 	versions, ok := meta["versions"].(map[string]interface{})
@@ -104,11 +127,6 @@ func (p *NPMProtocol) proxyMetadata(req *http.Request, reg *domain.Registry, rep
 				Host:   getHost(req),
 				Path:   path.Join("/registries", reg.Name, "repositories", repo.Name, pkgName, "-", filename),
 			}
-
-			q := proxyTarballURL.Query()
-			q.Set("pkg", pkgName)
-			q.Set("upstream", tarballRaw)
-			proxyTarballURL.RawQuery = q.Encode()
 
 			dist["tarball"] = proxyTarballURL.String()
 		}

@@ -3,16 +3,21 @@ package npm
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path"
 
 	"valisgo/internal/domain"
 	"valisgo/internal/registry"
 
 	"github.com/go-chi/chi/v5"
 )
+
+var errUpstreamTarballNotFound = errors.New("tarball not found upstream")
 
 func (p *NPMProtocol) handleDownload(w http.ResponseWriter, req *http.Request) {
 	repo := domain.RepositoryFromContext(req.Context())
@@ -41,12 +46,57 @@ func (p *NPMProtocol) handleDownload(w http.ResponseWriter, req *http.Request) {
 	http.Error(w, "file not found", http.StatusNotFound)
 }
 
-func (p *NPMProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, repo *domain.Repository, filename string) {
-	pkgName := req.URL.Query().Get("pkg")
-	upstreamURL := req.URL.Query().Get("upstream")
+func (p *NPMProtocol) resolveUpstreamTarballURL(ctx context.Context, repo *domain.Repository, pkgName, filename string) (string, error) {
+	meta, metaURL, err := p.fetchUpstreamMetadata(ctx, repo, pkgName)
+	if err != nil {
+		return "", err
+	}
 
-	if pkgName == "" || upstreamURL == "" {
-		http.Error(w, "missing proxy parameters", http.StatusBadRequest)
+	versions, ok := meta["versions"].(map[string]interface{})
+	if !ok {
+		return "", errUpstreamTarballNotFound
+	}
+
+	for _, vInfoRaw := range versions {
+		vInfo, ok := vInfoRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		dist, ok := vInfo["dist"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tarballRaw, ok := dist["tarball"].(string)
+		if !ok || tarballRaw == "" {
+			continue
+		}
+		parsed, err := url.Parse(tarballRaw)
+		if err != nil {
+			continue
+		}
+		if path.Base(parsed.Path) == filename {
+			return resolveUpstreamURL(metaURL, tarballRaw)
+		}
+	}
+
+	return "", errUpstreamTarballNotFound
+}
+
+func (p *NPMProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, repo *domain.Repository, filename string) {
+	pkgName := getPackageName(req)
+	if !isValidPackageName(pkgName) {
+		http.Error(w, "invalid package name", http.StatusBadRequest)
+		return
+	}
+
+	upstreamURL, err := p.resolveUpstreamTarballURL(req.Context(), repo, pkgName, filename)
+	if err != nil {
+		if errors.Is(err, errUpstreamTarballNotFound) {
+			http.Error(w, "file not found upstream", http.StatusNotFound)
+			return
+		}
+		slog.Error("Failed to resolve upstream tarball URL", "error", err, "pkg", pkgName, "filename", filename)
+		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
 	}
 

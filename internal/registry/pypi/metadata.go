@@ -1,6 +1,7 @@
 package pypi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,11 @@ import (
 	"valisgo/internal/registry"
 
 	"github.com/go-chi/chi/v5"
+)
+
+var (
+	errInvalidPackageName = errors.New("invalid package name")
+	errBadGateway         = errors.New("bad gateway")
 )
 
 func (p *PyPIProtocol) handleSimpleIndex(w http.ResponseWriter, req *http.Request) {
@@ -120,12 +126,17 @@ func (p *PyPIProtocol) handleSimplePackage(w http.ResponseWriter, req *http.Requ
 		slog.Error("Failed to fetch package files", "error", err, "package", pkgName, "repository", repo.Name)
 	}
 
+	if err != nil && errors.Is(err, errInvalidPackageName) {
+		http.Error(w, "invalid package name", http.StatusBadRequest)
+		return
+	}
+
 	if err != nil && err.Error() == "package not found" {
 		http.Error(w, "package not found", http.StatusNotFound)
 		return
 	}
 
-	if err != nil && repo.Type == domain.RepositoryTypeProxy && err.Error() == "bad gateway" {
+	if err != nil && repo.Type == domain.RepositoryTypeProxy && errors.Is(err, errBadGateway) {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
 	}
@@ -240,9 +251,9 @@ func (p *PyPIProtocol) serveSimplePackageHTML(w http.ResponseWriter, reg *domain
 	}
 }
 
-func (p *PyPIProtocol) proxySimplePackage(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName, normalized string) ([]templateFile, error) {
-	upstreamURL := fmt.Sprintf("%s/simple/%s/", strings.TrimSuffix(repo.UpstreamURL, "/"), pkgName)
-	cacheKey := fmt.Sprintf("metadata/%d/simple/%s?json=true", repo.ID, pkgName)
+func (p *PyPIProtocol) fetchUpstreamSimplePackage(ctx context.Context, repo *domain.Repository, normalized string) (*SimplePackageResponse, string, error) {
+	upstreamURL := fmt.Sprintf("%s/simple/%s/", strings.TrimSuffix(repo.UpstreamURL, "/"), normalized)
+	cacheKey := fmt.Sprintf("metadata/%d/simple/%s?json=true", repo.ID, normalized)
 
 	slog.Info("Fetching simple package from upstream", "upstreamURL", upstreamURL)
 
@@ -250,16 +261,29 @@ func (p *PyPIProtocol) proxySimplePackage(req *http.Request, reg *domain.Registr
 		"Accept": "application/vnd.pypi.simple.v1+json",
 	}
 
-	content, err := p.cacheService.FetchMetadata(req.Context(), cacheKey, upstreamURL, headers)
+	content, err := p.cacheService.FetchMetadata(ctx, cacheKey, upstreamURL, headers)
 	if err != nil {
 		slog.Error("Failed to fetch upstream metadata", "error", err, "upstreamURL", upstreamURL)
-		return nil, fmt.Errorf("bad gateway")
+		return nil, "", errBadGateway
 	}
 
 	var upstreamResp SimplePackageResponse
 	if err := json.Unmarshal(content, &upstreamResp); err != nil {
 		slog.Error("Failed to unmarshal upstream JSON", "error", err, "upstreamURL", upstreamURL)
-		return nil, fmt.Errorf("bad upstream response")
+		return nil, "", fmt.Errorf("bad upstream response")
+	}
+
+	return &upstreamResp, upstreamURL, nil
+}
+
+func (p *PyPIProtocol) proxySimplePackage(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName, normalized string) ([]templateFile, error) {
+	if !isValidPackageName(pkgName) {
+		return nil, errInvalidPackageName
+	}
+
+	upstreamResp, _, err := p.fetchUpstreamSimplePackage(req.Context(), repo, normalized)
+	if err != nil {
+		return nil, err
 	}
 
 	var tFiles []templateFile
@@ -269,8 +293,7 @@ func (p *PyPIProtocol) proxySimplePackage(req *http.Request, reg *domain.Registr
 		}
 		if f.URL != "" {
 			q := u.Query()
-			q.Set("pkg", pkgName)
-			q.Set("upstream", f.URL)
+			q.Set("pkg", normalized)
 			u.RawQuery = q.Encode()
 		}
 

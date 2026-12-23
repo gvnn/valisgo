@@ -3,12 +3,50 @@ package npm
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
+
+func isValidPackageName(pkgName string) bool {
+	if pkgName == "" || strings.ContainsAny(pkgName, `\?# `) || strings.Contains(pkgName, "..") {
+		return false
+	}
+	parts := strings.Split(pkgName, "/")
+	switch len(parts) {
+	case 1:
+		return parts[0] != "" && parts[0] != "." && !strings.HasPrefix(parts[0], "@")
+	case 2:
+		return strings.HasPrefix(parts[0], "@") && len(parts[0]) > 1 && parts[1] != "" && parts[1] != "."
+	default:
+		return false
+	}
+}
+
+func resolveUpstreamURL(baseRaw, targetRaw string) (string, error) {
+	if targetRaw == "" {
+		return "", errors.New("empty upstream url")
+	}
+	parsed, err := url.Parse(targetRaw)
+	if err != nil {
+		return "", err
+	}
+	if !parsed.IsAbs() {
+		base, err := url.Parse(baseRaw)
+		if err != nil {
+			return "", err
+		}
+		parsed = base.ResolveReference(parsed)
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", errors.New("invalid upstream url scheme or host")
+	}
+	return parsed.String(), nil
+}
 
 func getPackageName(req *http.Request) string {
 	scope := chi.URLParam(req, "scope")
