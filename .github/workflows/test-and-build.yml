@@ -39,11 +39,13 @@ jobs:
           make build
           make build-cli
 
-      - name: Upload Valisgo Artifact
+      - name: Upload Valisgo Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: valisgo-binary
-          path: bin/valisgo
+          name: valisgo-binaries
+          path: |
+            bin/valisgo
+            bin/valisgo-cli
           retention-days: 1
 
       - name: Run Postgres Migrations

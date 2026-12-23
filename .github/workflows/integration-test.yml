@@ -44,14 +44,14 @@ jobs:
         with:
           node-version: "24.x"
 
-      - name: Download Valisgo Artifact
+      - name: Download Valisgo Artifacts
         uses: actions/download-artifact@v4
         with:
-          name: valisgo-binary
+          name: valisgo-binaries
           path: bin
 
-      - name: Make Binary Executable
-        run: chmod +x bin/valisgo
+      - name: Make Binaries Executable
+        run: chmod +x bin/valisgo bin/valisgo-cli
 
       - name: Run Migrations and Seed Database
         run: |
@@ -102,7 +102,7 @@ jobs:
 
       - name: Start CLI Proxy
         run: |
-          go run ./cmd/cli proxy --port 9000 --upstream http://localhost:8080 &
+          ./bin/valisgo-cli proxy --port 9000 --upstream http://localhost:8080 &
           echo "Waiting for CLI Proxy to be ready..."
           ./wait-for localhost:9000 -t 30 -- echo "CLI Proxy is up!"
 
