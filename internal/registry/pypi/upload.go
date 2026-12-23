@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"valisgo/internal/domain"
 	"valisgo/internal/registry"
@@ -65,12 +66,33 @@ func (p *PyPIProtocol) storeFileAndMetadata(ctx context.Context, repoID uint, pk
 	}
 
 	if err := p.packageFileStore.Create(pkgFile); err != nil {
-		// Best effort rollback
-		_ = p.storage.Delete(ctx, blobKey)
+		// Keep the blob: a concurrent upload of the same file may already have
+		// published this key, and an unused blob is safer than a missing one.
 		return fmt.Errorf("failed to save file metadata")
 	}
 
 	return nil
+}
+
+// fileExists reports whether storing filename would replace a published file.
+// Blob keys are shared by the whole repository, so other packages count too.
+// Within a package the comparison ignores case, because PyPI filenames may
+// legitimately be mixed case but some filesystems do not distinguish them.
+func (p *PyPIProtocol) fileExists(filename string, repoID, pkgID uint) (bool, error) {
+	existing, err := p.packageFileStore.GetByFilenameAndRepository(filename, repoID)
+	if err != nil || existing != nil {
+		return existing != nil, err
+	}
+	files, err := p.packageFileStore.ListByPackage(pkgID)
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		if strings.EqualFold(f.Filename, filename) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (p *PyPIProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
@@ -93,6 +115,17 @@ func (p *PyPIProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 
 	slog.Info("Parsed upload form", "package", meta.Name, "version", meta.Version, "filename", meta.Filename)
 
+	if !isValidPackageName(meta.Name) {
+		slog.Warn("Rejected PyPI upload", "error", errInvalidPackageName, "package", meta.Name)
+		http.Error(w, errInvalidPackageName.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := validateFilename(meta.Filename, meta.NormalizedName, meta.Version); err != nil {
+		slog.Warn("Rejected PyPI upload", "error", err, "package", meta.Name, "version", meta.Version, "filename", meta.Filename)
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	pkg, err := p.getOrCreatePackage(req.Context(), repo.ID, meta.Name, meta.NormalizedName)
 	if err != nil {
 		slog.Error("Failed to get or create package during upload", "error", err)
@@ -100,11 +133,11 @@ func (p *PyPIProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	pkgFile, err := p.packageFileStore.GetByFilenameAndPackage(meta.Filename, pkg.ID)
+	exists, err := p.fileExists(meta.Filename, repo.ID, pkg.ID)
 	if registry.HandleInternalError(w, err) {
 		return
 	}
-	if pkgFile != nil {
+	if exists {
 		slog.Warn("File already exists", "filename", meta.Filename)
 		http.Error(w, "file already exists", http.StatusConflict)
 		return

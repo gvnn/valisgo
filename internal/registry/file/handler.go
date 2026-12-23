@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 
 	"valisgo/internal/domain"
@@ -177,11 +178,19 @@ func (p *FileProtocol) storeFileAndMetadata(ctx context.Context, repoID, pkgID u
 	}
 
 	if err := p.packageFileStore.Create(pkgFile); err != nil {
-		_ = p.storage.Delete(ctx, blobKey)
+		// Keep the blob: a concurrent upload of the same path may already have
+		// published this key, and an unused blob is safer than a missing one.
 		return fmt.Errorf("failed to save file metadata: %w", err)
 	}
 
 	return nil
+}
+
+// isCleanPath reports whether a path has a single spelling, so that two paths
+// cannot resolve to the same stored file (such as "a.txt" and "./a.txt").
+func isCleanPath(p string) bool {
+	return p != "." && p != ".." && !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "../") &&
+		!strings.ContainsRune(p, 0) && path.Clean(p) == p
 }
 
 func (p *FileProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
@@ -205,6 +214,11 @@ func (p *FileProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	}
 	if reader != req.Body {
 		defer reader.Close()
+	}
+
+	if !isCleanPath(finalFilePath) {
+		http.Error(w, "invalid file path", http.StatusBadRequest)
+		return
 	}
 
 	pkg, err := p.getOrCreateRootPackage(req.Context(), repo.ID)
