@@ -7,10 +7,48 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
+
+var (
+	// publishableNameRegex matches the names npm accepts for new packages:
+	// lowercase and URL-safe, with an optional scope.
+	publishableNameRegex = regexp.MustCompile(`^(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*$`)
+	semverRegex          = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+)
+
+// validatePublish checks that a publish payload targets the package in the
+// request URL and that every attachment is named "<name>-<version>.tgz" for a
+// version in the payload. Attachment names become storage keys, and a
+// filesystem can resolve different names (such as "./a.tgz" and "a.tgz", or
+// names differing only in case) to the same file.
+func validatePublish(req *http.Request, payload *PublishPayload) error {
+	// npm sends scoped names with an encoded slash (/@scope%2fname).
+	urlName, err := url.PathUnescape(getPackageName(req))
+	if err != nil || urlName != payload.Name {
+		return errors.New("package name does not match request URL")
+	}
+	if !isValidPackageName(payload.Name) || !publishableNameRegex.MatchString(payload.Name) {
+		return errors.New("invalid package name")
+	}
+
+	allowed := make(map[string]bool, len(payload.Versions))
+	for version := range payload.Versions {
+		if !semverRegex.MatchString(version) {
+			return errors.New("invalid package version")
+		}
+		allowed[payload.Name+"-"+version+".tgz"] = true
+	}
+	for filename := range payload.Attachments {
+		if !allowed[filename] {
+			return errors.New("attachment name does not match package name and version")
+		}
+	}
+	return nil
+}
 
 func isValidPackageName(pkgName string) bool {
 	if pkgName == "" || strings.ContainsAny(pkgName, `\?# `) || strings.Contains(pkgName, "..") {
