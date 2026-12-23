@@ -153,3 +153,39 @@ func TestStreamAndSave(t *testing.T) {
 		t.Fatalf("expected 'artifact-bytes' saved, got '%s'", string(savedBytes))
 	}
 }
+
+func TestStreamAndSaveUpstreamStatusError(t *testing.T) {
+	st := newMockStorage()
+	svc := NewCacheService(st)
+
+	tests := []struct {
+		name           string
+		statusCode     int
+		expectNotFound bool
+	}{
+		{name: "404 not found", statusCode: http.StatusNotFound, expectNotFound: true},
+		{name: "410 gone", statusCode: http.StatusGone, expectNotFound: true},
+		{name: "500 server error", statusCode: http.StatusInternalServerError, expectNotFound: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "upstream failure", tc.statusCode)
+			}))
+			defer ts.Close()
+
+			w := httptest.NewRecorder()
+			err := svc.StreamAndSave(context.Background(), w, ts.URL, func(r io.Reader, size int64) error {
+				t.Fatal("saveFn should not be called on upstream error")
+				return nil
+			})
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			if got := IsUpstreamNotFound(err); got != tc.expectNotFound {
+				t.Fatalf("IsUpstreamNotFound(%v) = %v, want %v", err, got, tc.expectNotFound)
+			}
+		})
+	}
+}

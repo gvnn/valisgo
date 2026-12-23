@@ -207,6 +207,50 @@ func TestProxyDownloadResolvesFromUpstreamMetadataAndIgnoresQueryUpstream(t *tes
 	})
 }
 
+func TestProxyDownloadReturnsErrorStatusOnUpstreamFailure(t *testing.T) {
+	var upstreamURL string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/is-odd":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"name":"is-odd","versions":{"0.1.0":{"dist":{"tarball":"%s/missing.tgz"}},"0.2.0":{"dist":{"tarball":"%s/broken.tgz"}}}}`, upstreamURL, upstreamURL)
+		case "/missing.tgz":
+			http.Error(w, "not found", http.StatusNotFound)
+		case "/broken.tgz":
+			http.Error(w, "upstream error", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	upstreamURL = upstream.URL
+
+	st := newMemStorage()
+	proto := NewNPMProtocol(newMemPackageStore(), newMemPackageFileStore(), st, proxy.NewCacheService(st))
+	router := proto.MountRoutes()
+
+	reg := &domain.Registry{ID: 1, Name: "mynpm", Format: domain.FormatNPM}
+	repo := &domain.Repository{ID: 21, Name: "npm-proxy", Type: domain.RepositoryTypeProxy, UpstreamURL: upstream.URL}
+
+	t.Run("upstream 404 returns 404", func(t *testing.T) {
+		req := withCtx(httptest.NewRequest(http.MethodGet, "/is-odd/-/missing.tgz", nil), reg, repo)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404, got %d", rec.Code)
+		}
+	})
+
+	t.Run("upstream 500 returns 502", func(t *testing.T) {
+		req := withCtx(httptest.NewRequest(http.MethodGet, "/is-odd/-/broken.tgz", nil), reg, repo)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502, got %d", rec.Code)
+		}
+	})
+}
+
 func TestIsValidPackageName(t *testing.T) {
 	valid := []string{"is-odd", "lodash", "@types/node", "@my-scope/pkg.js"}
 	for _, name := range valid {
