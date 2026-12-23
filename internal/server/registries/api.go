@@ -69,12 +69,20 @@ func (a *API) databaseValidationMiddleware(next http.Handler) http.Handler {
 
 		reg, err := a.registryStore.GetByName(regName)
 		if err != nil {
-			http.Error(w, "registry not found or format mismatch", http.StatusNotFound)
+			http.Error(w, "failed to load registry", http.StatusInternalServerError)
+			return
+		}
+		if reg == nil {
+			http.Error(w, "registry not found", http.StatusNotFound)
 			return
 		}
 
 		repo, err := a.repositoryStore.GetByNameAndRegistryID(repoName, reg.ID)
 		if err != nil {
+			http.Error(w, "failed to load repository", http.StatusInternalServerError)
+			return
+		}
+		if repo == nil {
 			http.Error(w, "repository not found", http.StatusNotFound)
 			return
 		}
