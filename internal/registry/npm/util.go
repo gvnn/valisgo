@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 
@@ -26,9 +27,7 @@ var (
 // filesystem can resolve different names (such as "./a.tgz" and "a.tgz", or
 // names differing only in case) to the same file.
 func validatePublish(req *http.Request, payload *PublishPayload) error {
-	// npm sends scoped names with an encoded slash (/@scope%2fname).
-	urlName, err := url.PathUnescape(getPackageName(req))
-	if err != nil || urlName != payload.Name {
+	if getPackageName(req) != payload.Name {
 		return errors.New("package name does not match request URL")
 	}
 	if !isValidPackageName(payload.Name) || !publishableNameRegex.MatchString(payload.Name) {
@@ -51,7 +50,7 @@ func validatePublish(req *http.Request, payload *PublishPayload) error {
 }
 
 func isValidPackageName(pkgName string) bool {
-	if pkgName == "" || strings.ContainsAny(pkgName, `\?# `) || strings.Contains(pkgName, "..") {
+	if pkgName == "" || strings.ContainsAny(pkgName, `\?#% `) || strings.Contains(pkgName, "..") {
 		return false
 	}
 	parts := strings.Split(pkgName, "/")
@@ -86,17 +85,33 @@ func resolveUpstreamURL(baseRaw, targetRaw string) (string, error) {
 	return parsed.String(), nil
 }
 
+// getPackageName returns the package named in the request URL, or an empty
+// string if it is not validly encoded. npm requests metadata for scoped packages
+// with an encoded slash (/@scope%2fname) and tarballs with a plain one.
 func getPackageName(req *http.Request) string {
 	scope := chi.URLParam(req, "scope")
 	pkg := chi.URLParam(req, "package")
 	if scope != "" {
-		return fmt.Sprintf("@%s/%s", scope, pkg)
+		pkg = fmt.Sprintf("@%s/%s", scope, pkg)
 	}
-	return pkg
+	name, err := url.PathUnescape(pkg)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+// storedFilename returns the name a tarball is recorded under. npm publishes
+// scoped tarballs as "@scope/name-1.0.0.tgz" but downloads "name-1.0.0.tgz".
+func storedFilename(pkgName, filename string) string {
+	if scope, _, scoped := strings.Cut(pkgName, "/"); scoped {
+		return scope + "/" + path.Base(filename)
+	}
+	return filename
 }
 
 func extractVersion(filename, pkgName string) string {
-	base := filename
+	base := path.Base(filename)
 	if strings.HasSuffix(base, ".tgz") {
 		base = strings.TrimSuffix(base, ".tgz")
 	} else {
@@ -168,7 +183,6 @@ func getHost(req *http.Request) string {
 	}
 	return req.Host
 }
-
 
 // formatIntegrity converts a hex-encoded SHA256 string to an NPM integrity string.
 func formatIntegrity(hashHex string) string {

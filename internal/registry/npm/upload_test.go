@@ -59,7 +59,25 @@ func (s *repoScopedFileStore) GetByFilenameAndRepository(filename string, reposi
 }
 
 func (s *repoScopedFileStore) ListByPackage(packageID uint) ([]*domain.PackageFile, error) {
-	return nil, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var files []*domain.PackageFile
+	for _, f := range s.files {
+		if f.PackageID == packageID {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
+func newUploadStorage(t *testing.T) storage.Storage {
+	t.Helper()
+	bucket, err := fileblob.OpenBucket(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("failed to open bucket: %v", err)
+	}
+	t.Cleanup(func() { bucket.Close() })
+	return storage.NewBlobStorage(bucket)
 }
 
 func publishRequest(t *testing.T, urlPath, pkgName, version, filename string, content []byte) *http.Request {
@@ -103,7 +121,7 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 
 	assertBlobUnchanged := func(t *testing.T) {
 		t.Helper()
-		rc, err := st.Get(context.Background(), "10/victim-1.0.0.tgz")
+		rc, err := st.Get(context.Background(), "10/victim/-/victim-1.0.0.tgz")
 		if err != nil {
 			t.Fatalf("expected original blob in storage: %v", err)
 		}
@@ -138,26 +156,28 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 }
 
 // "foo" at 1.0.0-2.0.0 and "foo-1.0.0" at 2.0.0 are both valid and share a
-// filename, so the duplicate check has to cover the whole repository.
-func TestHandleUploadRejectsFilenameSharedByTwoPackages(t *testing.T) {
-	st := newMemStorage()
+// filename, so each package must keep its own file.
+func TestPackagesSharingFilenameDoNotCollide(t *testing.T) {
+	st := newUploadStorage(t)
 	pkgStore := newMemPackageStore()
 	router := NewNPMProtocol(pkgStore, &repoScopedFileStore{pkgs: pkgStore}, st, proxy.NewCacheService(st)).MountRoutes()
 	reg := &domain.Registry{ID: 1, Name: "mynpm", Format: domain.FormatNPM}
 	repo := &domain.Repository{ID: 10, Name: "npm-local", Type: domain.RepositoryTypeLocal}
 
-	for _, tc := range []struct {
-		name, version string
-		want          int
-	}{
-		{"foo", "1.0.0-2.0.0", http.StatusCreated},
-		{"foo-1.0.0", "2.0.0", http.StatusConflict},
-	} {
-		req := withCtx(publishRequest(t, "/"+tc.name, tc.name, tc.version, "foo-1.0.0-2.0.0.tgz", []byte(tc.name)), reg, repo)
+	const filename = "foo-1.0.0-2.0.0.tgz"
+	versions := map[string]string{"foo": "1.0.0-2.0.0", "foo-1.0.0": "2.0.0"}
+	for name, version := range versions {
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		if rec.Code != tc.want {
-			t.Fatalf("publish %s@%s: expected %d, got %d: %s", tc.name, tc.version, tc.want, rec.Code, rec.Body.String())
+		router.ServeHTTP(rec, withCtx(publishRequest(t, "/"+name, name, version, filename, []byte(name)), reg, repo))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("publish %s: expected 201, got %d: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	for name := range versions {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, withCtx(httptest.NewRequest(http.MethodGet, "/"+name+"/-/"+filename, nil), reg, repo))
+		if rec.Code != http.StatusOK || rec.Body.String() != name {
+			t.Errorf("download from %s: got %d %q", name, rec.Code, rec.Body.String())
 		}
 	}
 }
@@ -185,12 +205,7 @@ func TestHandleUploadValidatesTargetOnFileStorage(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			bucket, err := fileblob.OpenBucket(t.TempDir(), nil)
-			if err != nil {
-				t.Fatalf("failed to open bucket: %v", err)
-			}
-			defer bucket.Close()
-			st := storage.NewBlobStorage(bucket)
+			st := newUploadStorage(t)
 			pkgStore := newMemPackageStore()
 			router := NewNPMProtocol(pkgStore, &repoScopedFileStore{pkgs: pkgStore}, st, proxy.NewCacheService(st)).MountRoutes()
 			reg := &domain.Registry{ID: 1, Name: "mynpm", Format: domain.FormatNPM}
@@ -209,7 +224,7 @@ func TestHandleUploadValidatesTargetOnFileStorage(t *testing.T) {
 				t.Fatalf("expected %d, got %d: %s", tc.want, rec.Code, rec.Body.String())
 			}
 
-			rc, err := st.Get(context.Background(), "10/"+victimFile)
+			rc, err := st.Get(context.Background(), "10/victim/-/"+victimFile)
 			if err != nil {
 				t.Fatalf("expected original blob in storage: %v", err)
 			}

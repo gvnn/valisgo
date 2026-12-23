@@ -27,7 +27,7 @@ func (p *NPMProtocol) handleDownload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	pkgFile, err := p.packageFileStore.GetByFilenameAndRepository(filename, repo.ID)
+	pkgFile, err := p.findFile(repo.ID, getPackageName(req), filename)
 	if registry.HandleInternalError(w, err) {
 		return
 	}
@@ -41,6 +41,15 @@ func (p *NPMProtocol) handleDownload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	http.Error(w, "file not found", http.StatusNotFound)
+}
+
+// findFile returns the stored tarball of a package, or nil if there is none.
+func (p *NPMProtocol) findFile(repoID uint, pkgName, filename string) (*domain.PackageFile, error) {
+	pkg, err := p.packageStore.GetByNormalizedNameAndRepository(pkgName, repoID)
+	if err != nil || pkg == nil {
+		return nil, err
+	}
+	return p.artifacts.Find(newFile(repoID, pkg.ID, pkgName, filename))
 }
 
 func (p *NPMProtocol) resolveUpstreamTarballURL(ctx context.Context, repo *domain.Repository, pkgName, filename string) (string, error) {

@@ -21,21 +21,26 @@ cd tests/integration/npm/dummy-pkg
 npm version patch
 npm publish --registry="$LOCAL_URL"
 
+echo "Publishing scoped package..."
+cd ../scoped-pkg
+npm version patch
+npm publish --registry="$LOCAL_URL"
+
 echo "Installing real package from proxy..."
 mkdir -p ../workspace && cd ../workspace
 rm -rf node_modules package.json package-lock.json
 npm init -y
 
 # We will test npm install using the proxy
-npm install is-odd --registry="$PROXY_URL"
+npm install is-odd @sindresorhus/is --registry="$PROXY_URL"
 
-echo "Installing dummy package from local..."
-npm install my-dummy-pkg --registry="$LOCAL_URL"
+echo "Installing dummy packages from local..."
+npm install my-dummy-pkg @valisgo-test/scoped-pkg --registry="$LOCAL_URL"
 
 echo "Installing packages from virtual..."
 mkdir -p ../virtual-workspace && cd ../virtual-workspace
 rm -rf node_modules package.json package-lock.json
 npm init -y
-npm install is-number my-dummy-pkg --registry="$VIRTUAL_URL"
+npm install is-number my-dummy-pkg @sindresorhus/is @valisgo-test/scoped-pkg --registry="$VIRTUAL_URL"
 
 echo "Integration test completed successfully!"
