@@ -40,7 +40,7 @@ func NewAuthenticator(ctx context.Context, cfg OIDCConfig) (*Authenticator, erro
 	}
 
 	if cfg.RedirectURL == "" {
-		cfg.RedirectURL = "http://0.0.0.0:8585/callback"
+		cfg.RedirectURL = "http://127.0.0.1:8585/callback"
 	}
 
 	return &Authenticator{

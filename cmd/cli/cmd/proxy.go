@@ -74,7 +74,7 @@ func init() {
 
 	defaultProxyBindAddr := os.Getenv("VALISGO_PROXY_BIND_ADDRESS")
 	if defaultProxyBindAddr == "" {
-		defaultProxyBindAddr = "0.0.0.0"
+		defaultProxyBindAddr = "127.0.0.1"
 	}
 
 	proxyCmd.Flags().StringVar(&proxyPort, "port", defaultProxyPort, "Port to bind the local proxy (env: VALISGO_PROXY_PORT)")
