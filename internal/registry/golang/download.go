@@ -78,7 +78,7 @@ func (p *GoProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, rep
 
 	if err != nil {
 		slog.Error("Error during proxy download", "error", err)
-		http.Error(w, "not found upstream", http.StatusNotFound)
+		registry.WriteProxyDownloadError(w, tw.written, err)
 		return
 	}
 
@@ -88,6 +88,10 @@ func (p *GoProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, rep
 
 	pkgFile, err := p.packageFileStore.GetByFilenameAndPackage(filename, pkg.ID)
 	if registry.HandleInternalError(w, err) {
+		return
+	}
+	if pkgFile == nil {
+		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
 	p.serveFileFromStorage(w, req, pkgFile)

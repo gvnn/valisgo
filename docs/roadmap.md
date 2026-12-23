@@ -24,7 +24,7 @@ Fix existing bugs and finish the basics for the four current protocols before ex
 - [x] Resolve upstream file URLs server-side from cached upstream metadata in PyPI and npm proxy downloads instead of trusting client `upstream` query params (prevents SSRF).
 - [x] Validate `return_to` in `/login` so only local relative paths are allowed (prevents open redirects).
 - [x] Check `w.Close()` errors in `BlobStorage.Put`.
-- [ ] Return proper HTTP error codes on PyPI/npm proxy download failures instead of empty `200 OK`.
+- [x] Return proper HTTP error codes on PyPI/npm proxy download failures instead of empty `200 OK`.
 - [ ] Fix virtual repository member ordering (`priority asc` vs `desc` mismatch with seed data) and clean up `FallbackResponseWriter` header handling.
 - [ ] Block uploads to `proxy` repositories consistently across all formats (currently only Go does this) and fix npm upload error handling/rollback.
 - [ ] Wire the `-log-level` server flag properly, add HTTP client timeouts in `internal/proxy`, and bundle `docs/openapi.yaml` in the Docker image.

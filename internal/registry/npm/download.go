@@ -123,6 +123,7 @@ func (p *NPMProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, re
 
 	if err != nil {
 		slog.Error("Error during proxy download", "error", err)
+		registry.WriteProxyDownloadError(w, tw.written, err)
 		return
 	}
 
@@ -132,6 +133,10 @@ func (p *NPMProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, re
 
 	pkgFile, err := p.packageFileStore.GetByFilenameAndRepository(filename, repo.ID)
 	if registry.HandleInternalError(w, err) {
+		return
+	}
+	if pkgFile == nil {
+		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
 	p.serveFileFromStorage(w, req, pkgFile)

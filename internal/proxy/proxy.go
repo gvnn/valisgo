@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,23 @@ import (
 
 	"golang.org/x/sync/singleflight"
 )
+
+type UpstreamStatusError struct {
+	StatusCode int
+	Status     string
+}
+
+func (e *UpstreamStatusError) Error() string {
+	return fmt.Sprintf("upstream returned %s", e.Status)
+}
+
+func IsUpstreamNotFound(err error) bool {
+	var statusErr *UpstreamStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusGone
+	}
+	return false
+}
 
 type CacheService struct {
 	storage storage.Storage
@@ -103,7 +121,7 @@ func (s *CacheService) fetch(ctx context.Context, upstreamURL string, headers ma
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream returned %s", resp.Status)
+		return nil, &UpstreamStatusError{StatusCode: resp.StatusCode, Status: resp.Status}
 	}
 
 	return io.ReadAll(resp.Body)
@@ -125,7 +143,7 @@ func (s *CacheService) StreamAndSave(ctx context.Context, w http.ResponseWriter,
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("upstream returned %s", resp.Status)
+		return &UpstreamStatusError{StatusCode: resp.StatusCode, Status: resp.Status}
 	}
 
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", resp.ContentLength))

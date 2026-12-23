@@ -114,6 +114,7 @@ func (p *PyPIProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, r
 
 	if err != nil {
 		slog.Error("Error during proxy download singleflight", "error", err)
+		registry.WriteProxyDownloadError(w, tw.written, err)
 		return
 	}
 
@@ -127,6 +128,10 @@ func (p *PyPIProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, r
 	if err != nil {
 		slog.Error("Failed to retrieve file from DB after proxy download", "error", err)
 		http.Error(w, "internal error retrieving downloaded file", http.StatusInternalServerError)
+		return
+	}
+	if pkgFile == nil {
+		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
 	p.serveFileFromStorage(w, req, pkgFile)

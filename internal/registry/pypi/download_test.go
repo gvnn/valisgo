@@ -251,3 +251,57 @@ func TestProxyDownloadRejectsInvalidPkgAndUnknownFilename(t *testing.T) {
 		}
 	})
 }
+
+func TestProxyDownloadReturnsErrorStatusOnUpstreamFailure(t *testing.T) {
+	fileHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/missing.whl":
+			http.Error(w, "not found", http.StatusNotFound)
+		case "/broken.whl":
+			http.Error(w, "upstream error", http.StatusInternalServerError)
+		}
+	}))
+	defer fileHost.Close()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/simple/is-odd/" {
+			w.Header().Set("Content-Type", "application/vnd.pypi.simple.v1+json")
+			json.NewEncoder(w).Encode(SimplePackageResponse{
+				Meta: SimpleMeta{APIVersion: "1.1"},
+				Name: "is-odd",
+				Files: []SimpleFile{
+					{Filename: "missing.whl", URL: fileHost.URL + "/missing.whl"},
+					{Filename: "broken.whl", URL: fileHost.URL + "/broken.whl"},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	st := newMemStorage()
+	proto := NewPyPIProtocol(newMemPackageStore(), newMemPackageFileStore(), st, proxy.NewCacheService(st))
+	router := proto.MountRoutes()
+
+	reg := &domain.Registry{ID: 1, Name: "mypypi", Format: domain.FormatPyPI}
+	repo := &domain.Repository{ID: 11, Name: "pypi-proxy", Type: domain.RepositoryTypeProxy, UpstreamURL: upstream.URL}
+
+	t.Run("upstream 404 returns 404", func(t *testing.T) {
+		req := withCtx(httptest.NewRequest(http.MethodGet, "/packages/missing.whl?pkg=is-odd", nil), reg, repo)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404, got %d", rec.Code)
+		}
+	})
+
+	t.Run("upstream 500 returns 502", func(t *testing.T) {
+		req := withCtx(httptest.NewRequest(http.MethodGet, "/packages/broken.whl?pkg=is-odd", nil), reg, repo)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502, got %d", rec.Code)
+		}
+	})
+}
