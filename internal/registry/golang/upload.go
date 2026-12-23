@@ -39,12 +39,30 @@ func (p *GoProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if err := validateUploadTarget(modulePath, version); err != nil {
+		slog.Warn("Rejected Go module upload", "error", err, "repository", repo.Name)
+		http.Error(w, "invalid module path or version", http.StatusBadRequest)
+		return
+	}
+
 	filename := fmt.Sprintf("%s%s", version, ext)
 	slog.Info("Handling Go module file upload", "repository", repo.Name, "module", modulePath, "version", version, "file", filename)
 
 	pkg, err := p.getOrCreatePackage(req.Context(), repo.ID, modulePath)
 
 	if registry.HandleInternalError(w, err) {
+		return
+	}
+
+	// Check for an existing file before touching storage so a re-upload cannot
+	// replace a published blob.
+	existing, err := p.packageFileStore.GetByFilenameAndPackage(filename, pkg.ID)
+	if registry.HandleInternalError(w, err) {
+		return
+	}
+	if existing != nil {
+		slog.Warn("File already exists", "module", modulePath, "filename", filename, "repository", repo.Name)
+		http.Error(w, "file already exists", http.StatusConflict)
 		return
 	}
 

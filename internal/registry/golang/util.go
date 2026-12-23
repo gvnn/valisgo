@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"golang.org/x/mod/module"
 )
 
 var (
@@ -37,6 +39,25 @@ func ParsePath(path string) (modulePath, version, ext string, err error) {
 	}
 
 	return modulePath, "", "", ErrUnsupportedAction
+}
+
+// validateUploadTarget checks that an escaped module path and version from an
+// upload URL are ones the go command could request. Both become part of the
+// storage key, so this also rejects names a filesystem could resolve to another
+// module's file, such as "./" segments or uppercase letters not escaped as "!x".
+func validateUploadTarget(escapedPath, escapedVersion string) error {
+	path, err := module.UnescapePath(escapedPath)
+	if err != nil {
+		return err
+	}
+	version, err := module.UnescapeVersion(escapedVersion)
+	if err != nil {
+		return err
+	}
+	if module.CanonicalVersion(version) != version {
+		return fmt.Errorf("version %q is not canonical", version)
+	}
+	return module.Check(path, version)
 }
 
 // goBlobKey builds a storage key scoped to the module so that different
