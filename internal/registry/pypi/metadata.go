@@ -20,6 +20,7 @@ import (
 var (
 	errInvalidPackageName = errors.New("invalid package name")
 	errBadGateway         = errors.New("bad gateway")
+	errPackageNotFound    = errors.New("package not found")
 )
 
 func (p *PyPIProtocol) handleSimpleIndex(w http.ResponseWriter, req *http.Request) {
@@ -79,7 +80,7 @@ func (p *PyPIProtocol) fetchLocalPackageFiles(req *http.Request, reg *domain.Reg
 		return nil, err
 	}
 	if pkg == nil {
-		return nil, errors.New("package not found")
+		return nil, errPackageNotFound
 	}
 	files, err := p.packageFileStore.ListByPackage(pkg.ID)
 	if err != nil {
@@ -131,7 +132,7 @@ func (p *PyPIProtocol) handleSimplePackage(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	if err != nil && err.Error() == "package not found" {
+	if err != nil && errors.Is(err, errPackageNotFound) {
 		http.Error(w, "package not found", http.StatusNotFound)
 		return
 	}
@@ -154,9 +155,14 @@ func (p *PyPIProtocol) handleSimplePackage(w http.ResponseWriter, req *http.Requ
 }
 
 func (p *PyPIProtocol) buildVirtualPackageFiles(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName, normalized string) ([]templateFile, error) {
+	members, err := p.artifacts.MembersFor(repo, normalized)
+	if err != nil {
+		return nil, err
+	}
+
 	var allFiles []templateFile
 
-	for _, member := range repo.VirtualMembers {
+	for _, member := range members {
 		var tFiles []templateFile
 		var err error
 
@@ -164,6 +170,10 @@ func (p *PyPIProtocol) buildVirtualPackageFiles(req *http.Request, reg *domain.R
 			tFiles, err = p.proxySimplePackage(req, reg, &member.MemberRepo, pkgName, normalized)
 		} else {
 			tFiles, err = p.fetchLocalPackageFiles(req, reg, &member.MemberRepo, normalized)
+			if err != nil && !errors.Is(err, errPackageNotFound) {
+				// Leaving out a local member could expose public versions.
+				return nil, err
+			}
 		}
 
 		if err == nil {
@@ -176,7 +186,7 @@ func (p *PyPIProtocol) buildVirtualPackageFiles(req *http.Request, reg *domain.R
 	allFiles = deduplicateFiles(allFiles)
 
 	if len(allFiles) == 0 {
-		return nil, errors.New("package not found")
+		return nil, errPackageNotFound
 	}
 	return allFiles, nil
 }

@@ -21,7 +21,14 @@ func (p *PyPIProtocol) handleDownload(w http.ResponseWriter, req *http.Request) 
 	slog.Info("Handling PyPI file download", "repository", repo.Name, "filename", filename, "type", repo.Type)
 
 	if repo.Type == domain.RepositoryTypeVirtual {
-		registry.DispatchVirtualDownload(w, req, repo.VirtualMembers, p.MountRoutes())
+		members, err := p.downloadMembers(repo, filename, req.URL.Query().Get("pkg"))
+		if err != nil {
+			slog.Error("Failed to select virtual members", "error", err, "repository", repo.Name)
+		}
+		if registry.HandleInternalError(w, err) {
+			return
+		}
+		registry.DispatchVirtualDownload(w, req, members, p.MountRoutes())
 		return
 	}
 
@@ -44,6 +51,28 @@ func (p *PyPIProtocol) handleDownload(w http.ResponseWriter, req *http.Request) 
 
 	slog.Warn("File not found in local repository", "filename", filename)
 	http.Error(w, "file not found", http.StatusNotFound)
+}
+
+// downloadMembers returns the members of a virtual repository that may serve a
+// file. The package is taken from the filename as well as from the link, because
+// proxies serve cached files by filename alone, whatever package the link names.
+func (p *PyPIProtocol) downloadMembers(repo *domain.Repository, filename, linkPackage string) ([]domain.VirtualRepoMember, error) {
+	names := packagesFromFilename(filename)
+	if linkPackage != "" {
+		names = append(names, NormalizeName(linkPackage))
+	}
+
+	members := repo.VirtualMembers
+	for _, name := range names {
+		allowed, err := p.artifacts.MembersFor(repo, name)
+		if err != nil {
+			return nil, err
+		}
+		if len(allowed) < len(members) {
+			members = allowed
+		}
+	}
+	return members, nil
 }
 
 func (p *PyPIProtocol) resolveUpstreamFileURL(ctx context.Context, repo *domain.Repository, normalized, filename string) (string, error) {

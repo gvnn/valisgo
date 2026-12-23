@@ -67,6 +67,35 @@ func versionKey(version string) (string, bool) {
 	return key, true
 }
 
+// packagesFromFilename returns the normalized names of the packages a
+// distribution filename may belong to. There can be several for source
+// distributions, because both name and version may contain "-".
+func packagesFromFilename(filename string) []string {
+	for _, ext := range []string{".whl", ".egg"} {
+		if base, found := strings.CutSuffix(filename, ext); found {
+			name, _, _ := strings.Cut(base, "-")
+			return []string{NormalizeName(name)}
+		}
+	}
+
+	var names []string
+	for _, ext := range []string{".tar.gz", ".zip", ".tar.bz2"} {
+		base, found := strings.CutSuffix(filename, ext)
+		if !found {
+			continue
+		}
+		for i, c := range base {
+			if c != '-' {
+				continue
+			}
+			if _, ok := versionKey(base[i+1:]); ok {
+				names = append(names, NormalizeName(base[:i]))
+			}
+		}
+	}
+	return names
+}
+
 // validateFilename checks that a distribution filename belongs to the declared
 // package and version. Names and versions are compared in normalized form
 // because build tools spell them differently ("My.Package" may be uploaded as
