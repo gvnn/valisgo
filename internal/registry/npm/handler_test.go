@@ -62,7 +62,7 @@ func TestProxyMetadata(t *testing.T) {
 		dist := v010["dist"].(map[string]interface{})
 		tarball := dist["tarball"].(string)
 
-		expectedTarball := "http://example.com/registries/test-registry/repositories/test-repo/is-odd/-/is-odd-0.1.0.tgz?pkg=is-odd&upstream=https%3A%2F%2Fregistry.npmjs.org%2Fis-odd%2F-%2Fis-odd-0.1.0.tgz"
+		expectedTarball := "http://example.com/registries/test-registry/repositories/test-repo/is-odd/-/is-odd-0.1.0.tgz"
 		if tarball != expectedTarball {
 			t.Errorf("expected tarball to be %q, got %q", expectedTarball, tarball)
 		}

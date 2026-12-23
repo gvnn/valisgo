@@ -4,14 +4,47 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 )
 
+var (
+	normalizeRegex           = regexp.MustCompile(`[-_.]+`)
+	validNormalizedNameRegex = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+)
+
 // NormalizeName implements PEP 503 normalization.
 func NormalizeName(name string) string {
-	re := regexp.MustCompile(`[-_.]+`)
-	return strings.ToLower(re.ReplaceAllString(name, "-"))
+	return strings.ToLower(normalizeRegex.ReplaceAllString(name, "-"))
+}
+
+func isValidPackageName(name string) bool {
+	if name == "" || strings.ContainsAny(name, `/\?# `) || strings.Contains(name, "..") {
+		return false
+	}
+	return validNormalizedNameRegex.MatchString(NormalizeName(name))
+}
+
+func resolveUpstreamURL(baseRaw, targetRaw string) (string, error) {
+	if targetRaw == "" {
+		return "", errors.New("empty upstream url")
+	}
+	parsed, err := url.Parse(targetRaw)
+	if err != nil {
+		return "", err
+	}
+	if !parsed.IsAbs() {
+		base, err := url.Parse(baseRaw)
+		if err != nil {
+			return "", err
+		}
+		parsed = base.ResolveReference(parsed)
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", errors.New("invalid upstream url scheme or host")
+	}
+	return parsed.String(), nil
 }
 
 func acceptsJSON(req *http.Request) bool {

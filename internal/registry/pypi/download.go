@@ -3,6 +3,7 @@ package pypi
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+var errUpstreamFileNotFound = errors.New("file not found upstream")
 
 func (p *PyPIProtocol) handleDownload(w http.ResponseWriter, req *http.Request) {
 	repo := domain.RepositoryFromContext(req.Context())
@@ -46,17 +49,41 @@ func (p *PyPIProtocol) handleDownload(w http.ResponseWriter, req *http.Request) 
 	http.Error(w, "file not found", http.StatusNotFound)
 }
 
+func (p *PyPIProtocol) resolveUpstreamFileURL(ctx context.Context, repo *domain.Repository, normalized, filename string) (string, error) {
+	upstreamResp, metaURL, err := p.fetchUpstreamSimplePackage(ctx, repo, normalized)
+	if err != nil {
+		return "", err
+	}
+
+	for _, f := range upstreamResp.Files {
+		if f.Filename == filename {
+			return resolveUpstreamURL(metaURL, f.URL)
+		}
+	}
+
+	return "", errUpstreamFileNotFound
+}
+
 func (p *PyPIProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, repo *domain.Repository, filename string) {
 	pkgName := req.URL.Query().Get("pkg")
-	upstreamURL := req.URL.Query().Get("upstream")
-
-	if pkgName == "" || upstreamURL == "" {
-		slog.Warn("Missing proxy parameters", "pkg", pkgName, "upstream", upstreamURL)
-		http.Error(w, "missing proxy parameters: pkg or upstream", http.StatusBadRequest)
+	if !isValidPackageName(pkgName) {
+		slog.Warn("Missing or invalid proxy package parameter", "pkg", pkgName)
+		http.Error(w, "missing or invalid proxy parameter: pkg", http.StatusBadRequest)
 		return
 	}
 
 	normalized := NormalizeName(pkgName)
+	upstreamURL, err := p.resolveUpstreamFileURL(req.Context(), repo, normalized, filename)
+	if err != nil {
+		if errors.Is(err, errUpstreamFileNotFound) {
+			http.Error(w, "file not found upstream", http.StatusNotFound)
+			return
+		}
+		slog.Error("Failed to resolve upstream file URL", "error", err, "pkg", normalized, "filename", filename)
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+		return
+	}
+
 	blobKey := fmt.Sprintf("%d/%s", repo.ID, filename)
 
 	slog.Info("Initiating proxy download", "filename", filename, "upstream", upstreamURL)
