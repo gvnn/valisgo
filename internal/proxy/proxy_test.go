@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -54,13 +55,19 @@ func (m *mockStorage) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+func (m *mockStorage) content(key string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return string(m.data[key])
+}
+
 func TestFetchMetadata(t *testing.T) {
 	st := newMockStorage()
 	svc := NewCacheService(st)
 
-	upstreamCalls := 0
+	var upstreamCalls atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upstreamCalls++
+		upstreamCalls.Add(1)
 		if r.Header.Get("Accept") == "application/json" {
 			w.Write([]byte(`{"test":"upstream-content"}`))
 		} else {
@@ -80,18 +87,18 @@ func TestFetchMetadata(t *testing.T) {
 	if string(content) != `{"test":"upstream-content"}` {
 		t.Fatalf("expected '{\"test\":\"upstream-content\"}', got '%s'", string(content))
 	}
-	if upstreamCalls != 1 {
-		t.Fatalf("expected 1 upstream call, got %d", upstreamCalls)
+	if got := upstreamCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 upstream call, got %d", got)
 	}
 	
 	// Ensure it was saved in storage
-	if b, ok := st.data["test-key"]; !ok || string(b) != `{"test":"upstream-content"}` {
-		t.Fatalf("not correctly saved in storage: %v", st.data)
+	if got := st.content("test-key"); got != `{"test":"upstream-content"}` {
+		t.Fatalf("not correctly saved in storage: %q", got)
 	}
 
 	// Change upstream response to test background revalidation
 	ts2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upstreamCalls++
+		upstreamCalls.Add(1)
 		w.Write([]byte(`{"test":"new-upstream-content"}`))
 	}))
 	defer ts2.Close()
@@ -106,16 +113,18 @@ func TestFetchMetadata(t *testing.T) {
 		t.Fatalf("expected cached '{\"test\":\"upstream-content\"}', got '%s'", string(content2))
 	}
 
-	// Give the goroutine time to run
-	time.Sleep(100 * time.Millisecond)
-
-	if upstreamCalls != 2 {
-		t.Fatalf("expected 2 upstream calls (1 sync, 1 async), got %d", upstreamCalls)
+	// The background revalidation should update the cache
+	const want = `{"test":"new-upstream-content"}`
+	deadline := time.Now().Add(5 * time.Second)
+	for st.content("test-key") != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("cache was not updated by revalidation: %s", st.content("test-key"))
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
-	// The background revalidation should have updated the cache
-	if string(st.data["test-key"]) != `{"test":"new-upstream-content"}` {
-		t.Fatalf("cache was not updated by revalidation: %s", string(st.data["test-key"]))
+	if got := upstreamCalls.Load(); got != 2 {
+		t.Fatalf("expected 2 upstream calls (1 sync, 1 async), got %d", got)
 	}
 }
 
