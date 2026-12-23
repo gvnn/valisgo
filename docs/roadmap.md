@@ -22,7 +22,7 @@ Fix existing bugs and finish the basics for the four current protocols before ex
 ### Bug Fixes & Security Hardening
 - [x] Handle `nil` registry/repository in `databaseValidationMiddleware` (currently panics when a name does not exist).
 - [x] Resolve upstream file URLs server-side from cached upstream metadata in PyPI and npm proxy downloads instead of trusting client `upstream` query params (prevents SSRF).
-- [ ] Validate `return_to` in `/login` so only local relative paths are allowed (prevents open redirects).
+- [x] Validate `return_to` in `/login` so only local relative paths are allowed (prevents open redirects).
 - [ ] Check `w.Close()` errors in `BlobStorage.Put`.
 - [ ] Return proper HTTP error codes on PyPI/npm proxy download failures instead of empty `200 OK`.
 - [ ] Fix virtual repository member ordering (`priority asc` vs `desc` mismatch with seed data) and clean up `FallbackResponseWriter` header handling.
