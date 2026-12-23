@@ -20,7 +20,7 @@ Working today:
 Fix existing bugs and finish the basics for the four current protocols before expanding scope.
 
 ### Bug Fixes & Security Hardening
-- [ ] Handle `nil` registry/repository in `databaseValidationMiddleware` (currently panics when a name does not exist).
+- [x] Handle `nil` registry/repository in `databaseValidationMiddleware` (currently panics when a name does not exist).
 - [ ] Validate `upstream` URLs in PyPI and npm proxy downloads against the repository's configured `UpstreamURL` (prevents SSRF).
 - [ ] Validate `return_to` in `/login` so only local relative paths are allowed (prevents open redirects).
 - [ ] Check `w.Close()` errors in `BlobStorage.Put`.
