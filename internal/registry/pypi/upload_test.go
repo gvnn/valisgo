@@ -1,149 +1,25 @@
 package pypi
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"io"
-	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"valisgo/internal/domain"
-	"valisgo/internal/proxy"
-	"valisgo/internal/storage"
-
-	"gocloud.dev/blob/fileblob"
+	"valisgo/internal/testutil/registrytest"
 )
 
-type uploadPackageStore struct {
-	domain.PackageStore
-	pkgs []*domain.Package
-}
-
-func (s *uploadPackageStore) GetByNormalizedNameAndRepository(name string, repoID uint) (*domain.Package, error) {
-	for _, p := range s.pkgs {
-		if p.NormalizedName == name && p.RepositoryID == repoID {
-			return p, nil
-		}
-	}
-	return nil, nil
-}
-
-func (s *uploadPackageStore) Create(pkg *domain.Package) error {
-	pkg.ID = uint(len(s.pkgs) + 1)
-	s.pkgs = append(s.pkgs, pkg)
-	return nil
-}
-
-// uploadFileStore holds the files of a single repository. With hideExisting
-// set, lookups miss but Create still hits the unique index, as happens when
-// another upload commits between the check and the insert.
-type uploadFileStore struct {
-	domain.PackageFileStore
-	files        []*domain.PackageFile
-	hideExisting bool
-}
-
-func (s *uploadFileStore) find(match func(*domain.PackageFile) bool) *domain.PackageFile {
-	for _, f := range s.files {
-		if match(f) {
-			return f
-		}
-	}
-	return nil
-}
-
-func (s *uploadFileStore) GetByFilenameAndPackage(filename string, packageID uint) (*domain.PackageFile, error) {
-	if s.hideExisting {
-		return nil, nil
-	}
-	return s.find(func(f *domain.PackageFile) bool { return f.Filename == filename && f.PackageID == packageID }), nil
-}
-
-func (s *uploadFileStore) GetByFilenameAndRepository(filename string, _ uint) (*domain.PackageFile, error) {
-	if s.hideExisting {
-		return nil, nil
-	}
-	return s.find(func(f *domain.PackageFile) bool { return f.Filename == filename }), nil
-}
-
-func (s *uploadFileStore) ListByPackage(packageID uint) ([]*domain.PackageFile, error) {
-	var files []*domain.PackageFile
-	for _, f := range s.files {
-		if f.PackageID == packageID && !s.hideExisting {
-			files = append(files, f)
-		}
-	}
-	return files, nil
-}
-
-func (s *uploadFileStore) Create(file *domain.PackageFile) error {
-	if s.find(func(f *domain.PackageFile) bool {
-		return f.Filename == file.Filename && f.PackageID == file.PackageID
-	}) != nil {
-		return errors.New("duplicate key value violates unique constraint")
-	}
-	s.files = append(s.files, file)
-	return nil
-}
-
-// newUploadStorage uses real file storage because in-memory storage compares
-// keys exactly and would hide names that resolve to the same file.
-func newUploadStorage(t *testing.T) storage.Storage {
+func newEnv(t *testing.T) *registrytest.Env {
 	t.Helper()
-	bucket, err := fileblob.OpenBucket(t.TempDir(), nil)
-	if err != nil {
-		t.Fatalf("failed to open bucket: %v", err)
-	}
-	t.Cleanup(func() { bucket.Close() })
-	return storage.NewBlobStorage(bucket)
-}
-
-func readBlob(t *testing.T, st storage.Storage, key string) string {
-	t.Helper()
-	rc, err := st.Get(context.Background(), key)
-	if err != nil {
-		t.Fatalf("failed to read blob %q: %v", key, err)
-	}
-	defer rc.Close()
-	got, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatalf("failed to read blob %q: %v", key, err)
-	}
-	return string(got)
-}
-
-func send(router http.Handler, req *http.Request) *httptest.ResponseRecorder {
-	repo := &domain.Repository{ID: 10, Name: "local", Type: domain.RepositoryTypeLocal}
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req.WithContext(context.WithValue(req.Context(), domain.RepoCtxKey, repo)))
-	return rec
+	env := registrytest.New(t, domain.FormatPyPI)
+	env.Router = NewPyPIProtocol(env.Packages, env.Files, env.Storage, env.Cache).MountRoutes()
+	return env
 }
 
 func uploadRequest(t *testing.T, name, version, filename, content string) *http.Request {
 	t.Helper()
-	var b bytes.Buffer
-	w := multipart.NewWriter(&b)
-	for k, v := range map[string]string{":action": "file_upload", "name": name, "version": version} {
-		if err := w.WriteField(k, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	fw, err := w.CreateFormFile("content", filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fw.Write([]byte(content)); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/", &b)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-	return req
+	fields := map[string]string{":action": "file_upload", "name": name, "version": version}
+	return registrytest.MultipartRequest(t, "/", fields, "content", filename, content)
 }
 
 func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
@@ -163,16 +39,13 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.label, func(t *testing.T) {
-			st := newUploadStorage(t)
-			router := NewPyPIProtocol(&uploadPackageStore{}, &uploadFileStore{}, st, proxy.NewCacheService(st)).MountRoutes()
+			env, local := newEnv(t), registrytest.Local()
 
-			if rec := send(router, uploadRequest(t, tc.first, tc.firstVersion, tc.published, "original")); rec.Code != http.StatusOK {
-				t.Fatalf("initial upload: expected 200, got %d: %s", rec.Code, rec.Body.String())
-			}
-			if rec := send(router, uploadRequest(t, tc.name, tc.version, tc.filename, "second")); rec.Code != tc.want {
+			registrytest.ExpectStatus(t, env.Do(local, uploadRequest(t, tc.first, tc.firstVersion, tc.published, "original")), http.StatusOK)
+			if rec := env.Do(local, uploadRequest(t, tc.name, tc.version, tc.filename, "second")); rec.Code != tc.want {
 				t.Errorf("expected %d, got %d: %s", tc.want, rec.Code, rec.Body.String())
 			}
-			if got := readBlob(t, st, "10/"+tc.published); got != "original" {
+			if got := env.Blob(t, "10/"+tc.published); got != "original" {
 				t.Errorf("published blob was overwritten: got %q", got)
 			}
 		})
@@ -180,18 +53,12 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 }
 
 func TestHandleUploadKeepsBlobWhenMetadataInsertFails(t *testing.T) {
-	st := newUploadStorage(t)
-	files := &uploadFileStore{}
-	router := NewPyPIProtocol(&uploadPackageStore{}, files, st, proxy.NewCacheService(st)).MountRoutes()
+	env, local := newEnv(t), registrytest.Local()
 
-	if rec := send(router, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")); rec.Code != http.StatusOK {
-		t.Fatalf("initial upload: expected 200, got %d", rec.Code)
-	}
-	files.hideExisting = true
-	if rec := send(router, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("racing upload: expected 500, got %d", rec.Code)
-	}
-	if got := readBlob(t, st, "10/victim-1.0.tar.gz"); got != "content" {
+	registrytest.ExpectStatus(t, env.Do(local, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")), http.StatusOK)
+	env.Files.HideExisting = true
+	registrytest.ExpectStatus(t, env.Do(local, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")), http.StatusInternalServerError)
+	if got := env.Blob(t, "10/victim-1.0.tar.gz"); got != "content" {
 		t.Errorf("unexpected blob content %q", got)
 	}
 }

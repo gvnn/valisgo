@@ -1,106 +1,29 @@
 package golang
 
 import (
-	"context"
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"valisgo/internal/domain"
-	"valisgo/internal/proxy"
-	"valisgo/internal/storage"
-
-	"github.com/go-chi/chi/v5"
-	"gocloud.dev/blob/fileblob"
+	"valisgo/internal/testutil/registrytest"
 )
 
-type memPackageStore struct {
-	domain.PackageStore
-	pkgs []*domain.Package
-}
-
-func (s *memPackageStore) GetByNormalizedNameAndRepository(name string, repoID uint) (*domain.Package, error) {
-	for _, p := range s.pkgs {
-		if p.NormalizedName == name && p.RepositoryID == repoID {
-			return p, nil
-		}
-	}
-	return nil, nil
-}
-
-func (s *memPackageStore) Create(pkg *domain.Package) error {
-	pkg.ID = uint(len(s.pkgs) + 1)
-	s.pkgs = append(s.pkgs, pkg)
-	return nil
-}
-
-type memPackageFileStore struct {
-	domain.PackageFileStore
-	files []*domain.PackageFile
-}
-
-func (s *memPackageFileStore) GetByFilenameAndPackage(filename string, packageID uint) (*domain.PackageFile, error) {
-	for _, f := range s.files {
-		if f.Filename == filename && f.PackageID == packageID {
-			return f, nil
-		}
-	}
-	return nil, nil
-}
-
-// Create enforces the (package_id, filename) unique index of the real table.
-func (s *memPackageFileStore) Create(file *domain.PackageFile) error {
-	if existing, _ := s.GetByFilenameAndPackage(file.Filename, file.PackageID); existing != nil {
-		return errors.New("duplicate key value violates unique constraint")
-	}
-	s.files = append(s.files, file)
-	return nil
-}
-
-// newUploadStorage uses real file storage because in-memory storage compares
-// keys exactly and would hide names that resolve to the same file.
-func newUploadStorage(t *testing.T) storage.Storage {
+func newEnv(t *testing.T) *registrytest.Env {
 	t.Helper()
-	bucket, err := fileblob.OpenBucket(t.TempDir(), nil)
-	if err != nil {
-		t.Fatalf("failed to open bucket: %v", err)
-	}
-	t.Cleanup(func() { bucket.Close() })
-	return storage.NewBlobStorage(bucket)
+	env := registrytest.New(t, domain.FormatGo)
+	env.Router = NewGoProtocol(env.Packages, env.Files, env.Storage, env.Cache).MountRoutes()
+	return env
 }
 
-func newUploadRouter(t *testing.T) (chi.Router, storage.Storage) {
+func upload(env *registrytest.Env, path, content string) *httptest.ResponseRecorder {
+	return env.Do(registrytest.Local(), httptest.NewRequest(http.MethodPut, path, strings.NewReader(content)))
+}
+
+func assertBlob(t *testing.T, env *registrytest.Env, key, want string) {
 	t.Helper()
-	st := newUploadStorage(t)
-	return NewGoProtocol(&memPackageStore{}, &memPackageFileStore{}, st, proxy.NewCacheService(st)).MountRoutes(), st
-}
-
-func upload(router chi.Router, path, content string) *httptest.ResponseRecorder {
-	reg := &domain.Registry{ID: 1, Name: "mygo", Format: domain.FormatGo}
-	repo := &domain.Repository{ID: 10, Name: "go-local", Type: domain.RepositoryTypeLocal}
-	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(content))
-	ctx := context.WithValue(req.Context(), domain.RegistryCtxKey, reg)
-	ctx = context.WithValue(ctx, domain.RepoCtxKey, repo)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req.WithContext(ctx))
-	return rec
-}
-
-func assertBlob(t *testing.T, st storage.Storage, key, want string) {
-	t.Helper()
-	rc, err := st.Get(context.Background(), key)
-	if err != nil {
-		t.Fatalf("failed to read blob %q: %v", key, err)
-	}
-	defer rc.Close()
-	got, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatalf("failed to read blob %q: %v", key, err)
-	}
-	if string(got) != want {
+	if got := env.Blob(t, key); got != want {
 		t.Fatalf("blob %q: got %q, want %q", key, got, want)
 	}
 }
@@ -108,16 +31,14 @@ func assertBlob(t *testing.T, st storage.Storage, key, want string) {
 func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 	for _, ext := range []string{".info", ".mod", ".zip"} {
 		t.Run(ext, func(t *testing.T) {
-			router, st := newUploadRouter(t)
+			env := newEnv(t)
 			path := "/example.com/victim/@v/v1.0.0" + ext
 
-			if rec := upload(router, path, "original"); rec.Code != http.StatusCreated {
-				t.Fatalf("initial upload: expected 201, got %d: %s", rec.Code, rec.Body.String())
-			}
-			if rec := upload(router, path, "tampered"); rec.Code != http.StatusConflict {
+			registrytest.ExpectStatus(t, upload(env, path, "original"), http.StatusCreated)
+			if rec := upload(env, path, "tampered"); rec.Code != http.StatusConflict {
 				t.Errorf("re-upload: expected 409, got %d: %s", rec.Code, rec.Body.String())
 			}
-			assertBlob(t, st, "10/example.com/victim/v1.0.0"+ext, "original")
+			assertBlob(t, env, "10/example.com/victim/v1.0.0"+ext, "original")
 		})
 	}
 }
@@ -147,14 +68,12 @@ func TestHandleUploadValidatesTarget(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			router, st := newUploadRouter(t)
-			if rec := upload(router, "/example.com/victim/@v/v1.0.0.zip", "original"); rec.Code != http.StatusCreated {
-				t.Fatalf("initial upload: expected 201, got %d: %s", rec.Code, rec.Body.String())
-			}
-			if rec := upload(router, tc.path, "second"); rec.Code != tc.want {
+			env := newEnv(t)
+			registrytest.ExpectStatus(t, upload(env, "/example.com/victim/@v/v1.0.0.zip", "original"), http.StatusCreated)
+			if rec := upload(env, tc.path, "second"); rec.Code != tc.want {
 				t.Errorf("expected %d, got %d: %s", tc.want, rec.Code, rec.Body.String())
 			}
-			assertBlob(t, st, "10/example.com/victim/v1.0.0.zip", "original")
+			assertBlob(t, env, "10/example.com/victim/v1.0.0.zip", "original")
 		})
 	}
 }

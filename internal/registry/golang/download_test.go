@@ -1,20 +1,14 @@
 package golang
 
 import (
-	"context"
 	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
-	"valisgo/internal/domain"
-	"valisgo/internal/proxy"
+	"valisgo/internal/testutil/registrytest"
 )
 
 func TestProxyDownloadCachesPerModule(t *testing.T) {
-	var hits atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
+	upstream := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/example.com/a/@v/v1.0.0.zip":
 			w.Header().Set("Content-Type", "application/zip")
@@ -30,13 +24,10 @@ func TestProxyDownloadCachesPerModule(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer upstream.Close()
+	})
 
-	st := newUploadStorage(t)
-	files := &memPackageFileStore{}
-	router := NewGoProtocol(&memPackageStore{}, files, st, proxy.NewCacheService(st)).MountRoutes()
-	repo := &domain.Repository{ID: 10, Name: "go-proxy", Type: domain.RepositoryTypeProxy, UpstreamURL: upstream.URL + "/"}
+	env := newEnv(t)
+	repo := registrytest.Proxy(upstream.URL + "/")
 
 	// Each request runs twice: the first is fetched from upstream, the second
 	// must come from the cache with the same response. Errors are not cached.
@@ -52,11 +43,9 @@ func TestProxyDownloadCachesPerModule(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
-			hits.Store(0)
+			upstream.TakeRequests()
 			for _, attempt := range []string{"first", "second"} {
-				req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-				rec := httptest.NewRecorder()
-				router.ServeHTTP(rec, req.WithContext(context.WithValue(req.Context(), domain.RepoCtxKey, repo)))
+				rec := env.Get(repo, tc.path)
 				if rec.Code != tc.status || rec.Body.String() != tc.body {
 					t.Errorf("%s request: got %d %q, want %d %q", attempt, rec.Code, rec.Body.String(), tc.status, tc.body)
 				}
@@ -64,18 +53,19 @@ func TestProxyDownloadCachesPerModule(t *testing.T) {
 					t.Errorf("%s request: Content-Type %q, want %q", attempt, got, tc.contentType)
 				}
 			}
-			if got := int(hits.Load()); got != tc.upstreamHits {
+			if got := len(upstream.TakeRequests()); got != tc.upstreamHits {
 				t.Errorf("upstream was called %d times, want %d", got, tc.upstreamHits)
 			}
 		})
 	}
 
-	assertBlob(t, st, "10/example.com/a/v1.0.0.zip", "zip of a")
-	assertBlob(t, st, "10/example.com/b/v1.0.0.zip", "zip of b")
-	if len(files.files) != 3 {
-		t.Fatalf("expected 3 cached files, got %d", len(files.files))
+	assertBlob(t, env, "11/example.com/a/v1.0.0.zip", "zip of a")
+	assertBlob(t, env, "11/example.com/b/v1.0.0.zip", "zip of b")
+	files := env.Files.All()
+	if len(files) != 3 {
+		t.Fatalf("expected 3 cached files, got %d", len(files))
 	}
-	if f := files.files[0]; f.Version != "v1.0.0" || f.Filename != "v1.0.0.zip" || f.Size != int64(len("zip of a")) || len(f.Hash) != 64 {
+	if f := files[0]; f.Version != "v1.0.0" || f.Filename != "v1.0.0.zip" || f.Size != int64(len("zip of a")) || len(f.Hash) != 64 {
 		t.Errorf("unexpected file record: %+v", f)
 	}
 }
