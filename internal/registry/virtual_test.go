@@ -56,13 +56,13 @@ func TestDispatchVirtualDownload(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := &domain.Repository{Type: domain.RepositoryTypeVirtual}
+			var members []domain.VirtualRepoMember
 			for _, name := range tc.members {
-				repo.VirtualMembers = append(repo.VirtualMembers, domain.VirtualRepoMember{MemberRepo: domain.Repository{Name: name}})
+				members = append(members, domain.VirtualRepoMember{MemberRepo: domain.Repository{Name: name}})
 			}
 
 			rec := httptest.NewRecorder()
-			DispatchVirtualDownload(rec, httptest.NewRequest(http.MethodGet, "/a.zip", nil), repo, router)
+			DispatchVirtualDownload(rec, httptest.NewRequest(http.MethodGet, "/a.zip", nil), members, router)
 
 			if rec.Code != tc.status || rec.Body.String() != tc.body {
 				t.Errorf("got %d %q, want %d %q", rec.Code, rec.Body.String(), tc.status, tc.body)

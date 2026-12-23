@@ -18,7 +18,7 @@ func (p *GoProtocol) handleDownload(w http.ResponseWriter, req *http.Request, mo
 	slog.Info("Handling Go file download", "repository", repo.Name, "module", modulePath, "version", version, "ext", ext, "type", repo.Type)
 
 	if repo.Type == domain.RepositoryTypeVirtual {
-		registry.DispatchVirtualDownload(w, req, repo, p.MountRoutes())
+		registry.DispatchVirtualDownload(w, req, repo.VirtualMembers, p.MountRoutes())
 		return
 	}
 

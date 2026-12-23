@@ -65,7 +65,7 @@ func newMemPackageStore() *memPackageStore {
 func (s *memPackageStore) GetByNormalizedNameAndRepository(normalizedName string, repositoryID uint) (*domain.Package, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pkgs[normalizedName], nil
+	return s.pkgs[fmt.Sprintf("%d/%s", repositoryID, normalizedName)], nil
 }
 
 func (s *memPackageStore) Create(pkg *domain.Package) error {
@@ -73,7 +73,7 @@ func (s *memPackageStore) Create(pkg *domain.Package) error {
 	defer s.mu.Unlock()
 	s.seq++
 	pkg.ID = s.seq
-	s.pkgs[pkg.NormalizedName] = pkg
+	s.pkgs[fmt.Sprintf("%d/%s", pkg.RepositoryID, pkg.NormalizedName)] = pkg
 	return nil
 }
 

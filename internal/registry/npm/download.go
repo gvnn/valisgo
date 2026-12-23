@@ -23,7 +23,14 @@ func (p *NPMProtocol) handleDownload(w http.ResponseWriter, req *http.Request) {
 	slog.Info("Handling NPM file download", "repository", repo.Name, "filename", filename, "type", repo.Type)
 
 	if repo.Type == domain.RepositoryTypeVirtual {
-		registry.DispatchVirtualDownload(w, req, repo, p.MountRoutes())
+		members, err := p.artifacts.MembersFor(repo, getPackageName(req))
+		if err != nil {
+			slog.Error("Failed to select virtual members", "error", err, "repository", repo.Name)
+		}
+		if registry.HandleInternalError(w, err) {
+			return
+		}
+		registry.DispatchVirtualDownload(w, req, members, p.MountRoutes())
 		return
 	}
 

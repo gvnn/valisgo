@@ -93,6 +93,54 @@ func (s *Service) Find(f File) (*domain.PackageFile, error) {
 	return s.files.GetByFilenameAndPackage(f.Filename, f.PackageID)
 }
 
+// HasLocalPackage reports whether a non-proxy member of a virtual repository has
+// published files for a package. A package without files does not count: failed
+// publishes leave one behind, and it must not hide a public package.
+func (s *Service) HasLocalPackage(repo *domain.Repository, normalizedName string) (bool, error) {
+	for _, member := range repo.VirtualMembers {
+		if member.MemberRepo.Type == domain.RepositoryTypeProxy {
+			continue
+		}
+		pkg, err := s.packages.GetByNormalizedNameAndRepository(normalizedName, member.MemberRepo.ID)
+		if err != nil {
+			return false, fmt.Errorf("failed to look up local package: %w", err)
+		}
+		if pkg == nil {
+			continue
+		}
+		files, err := s.files.ListByPackage(pkg.ID)
+		if err != nil {
+			return false, fmt.Errorf("failed to list local package files: %w", err)
+		}
+		if len(files) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// MembersFor returns the members of a virtual repository that may answer
+// requests for a package. If the package is published locally, proxies are left
+// out whatever their priority, so that a public package of the same name cannot
+// replace it and its name is not sent upstream. Callers must not fall back to
+// all members, or respond with 404, when this fails.
+func (s *Service) MembersFor(repo *domain.Repository, normalizedName string) ([]domain.VirtualRepoMember, error) {
+	local, err := s.HasLocalPackage(repo, normalizedName)
+	if err != nil {
+		return nil, err
+	}
+	if !local {
+		return repo.VirtualMembers, nil
+	}
+	var members []domain.VirtualRepoMember
+	for _, member := range repo.VirtualMembers {
+		if member.MemberRepo.Type != domain.RepositoryTypeProxy {
+			members = append(members, member)
+		}
+	}
+	return members, nil
+}
+
 // Publish stores a new file. It returns ErrExists, without touching storage, if
 // the file has already been published.
 func (s *Service) Publish(ctx context.Context, f File, r io.Reader) error {

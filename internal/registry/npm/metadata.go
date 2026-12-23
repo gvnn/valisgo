@@ -17,6 +17,7 @@ import (
 var (
 	errInvalidPackageName = errors.New("invalid package name")
 	errBadGateway         = errors.New("bad gateway")
+	errNotFound           = errors.New("not found")
 )
 
 func (p *NPMProtocol) handleMetadata(w http.ResponseWriter, req *http.Request) {
@@ -49,7 +50,7 @@ func (p *NPMProtocol) handleMetadata(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if err != nil && err.Error() == "not found" {
+	if err != nil && errors.Is(err, errNotFound) {
 		http.Error(w, `{"error": "not found"}`, http.StatusNotFound)
 		return
 	}
@@ -141,7 +142,7 @@ func (p *NPMProtocol) localMetadata(req *http.Request, reg *domain.Registry, rep
 		return nil, err
 	}
 	if pkg == nil {
-		return nil, errors.New("not found")
+		return nil, errNotFound
 	}
 
 	files, err := p.packageFileStore.ListByPackage(pkg.ID)
@@ -150,7 +151,7 @@ func (p *NPMProtocol) localMetadata(req *http.Request, reg *domain.Registry, rep
 	}
 
 	if len(files) == 0 {
-		return nil, errors.New("not found")
+		return nil, errNotFound
 	}
 
 	scheme := getScheme(req)
@@ -194,10 +195,15 @@ func (p *NPMProtocol) localMetadata(req *http.Request, reg *domain.Registry, rep
 }
 
 func (p *NPMProtocol) virtualMetadata(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName string) ([]byte, error) {
+	members, err := p.artifacts.MembersFor(repo, pkgName)
+	if err != nil {
+		return nil, err
+	}
+
 	var mergedMeta map[string]interface{}
 	found := false
 
-	for _, member := range repo.VirtualMembers {
+	for _, member := range members {
 		var content []byte
 		var err error
 
@@ -205,6 +211,10 @@ func (p *NPMProtocol) virtualMetadata(req *http.Request, reg *domain.Registry, r
 			content, err = p.proxyMetadata(req, reg, &member.MemberRepo, pkgName)
 		} else {
 			content, err = p.localMetadata(req, reg, &member.MemberRepo, pkgName)
+			if err != nil && !errors.Is(err, errNotFound) {
+				// Leaving out a local member could expose public versions.
+				return nil, err
+			}
 		}
 
 		if err == nil {
@@ -217,7 +227,7 @@ func (p *NPMProtocol) virtualMetadata(req *http.Request, reg *domain.Registry, r
 	}
 
 	if !found {
-		return nil, errors.New("not found")
+		return nil, errNotFound
 	}
 
 	return json.Marshal(mergedMeta)
