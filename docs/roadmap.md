@@ -70,6 +70,7 @@ Small, independent fixes that do not need to wait for the storage redesign. Each
 - [ ] Add PKCE and `nonce` validation to the OIDC login flows.
 - [ ] Replace the `"anon"` allow-all Casbin placeholder with default-deny RBAC enforced on the resolved repository (covering `/registries`, `/browse`, and virtual repos), add a DB migration to delete the persisted `"anon"` rule, and add explicit admin bootstrap config, proven with `TestReadOnlyUserCannotPublish`. Decide how virtual repo access applies to members: npm and PyPI metadata link downloads to the member repository, not the virtual one.
 - [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`) and implement Workload Identity Federation (`--wif-file`, `--wif-env`) for CI. Both flags are already exposed but do nothing.
+- [ ] Support multiple trusted OIDC issuers on the server, each with its own allowed audiences and claim rules, so CI tokens (GitHub Actions, GitLab) are accepted alongside the company login. Only one issuer is supported today, so the CLI side of Workload Identity Federation is not enough on its own.
 - [ ] Accept tokens as HTTP Basic passwords (with a `WWW-Authenticate` challenge) so `pip`, `npm`, and later Maven and Docker can authenticate in CI without the local proxy.
 - [ ] Add an append-only audit log recording who published, deleted, or modified repositories/artifacts.
 - [ ] Add a download log recording user or CI identity, package, version, repository, time, and client IP, with configurable retention. Depends on keeping verified OIDC claims. Start collecting early: download history cannot be reconstructed after an incident.
@@ -100,7 +101,8 @@ This is the core replacement for Xray and IQ Server, built directly into Valisgo
 - [ ] Set up River OSS (`riverqueue/river`) on Postgres with `--mode=all|api|worker` support and separate queues (`scans`, `feeds`, `webhooks`, `maintenance`).
 - [ ] Generate CycloneDX and SPDX SBOMs on upload and proxy cache using Go-native libraries (`osv-scalibr` / `syft` + `cyclonedx-go`).
 - [ ] Extract and index PURLs and SPDX licenses per blob in Postgres.
-- [ ] Allow CI pipelines to upload application SBOMs linked to builds.
+- [ ] Add projects: a name, an owner to contact during an incident, and trust rules mapping CI identities to the project by stable ID (GitHub `repository_id`, GitLab `project_id`) rather than by name, which can change or be reused. Reject unknown CI identities by default, with optional auto-registration for allowed organizations. For CI without OIDC, support revocable tokens limited to one project.
+- [ ] Allow CI pipelines to upload application SBOMs. Take the project and build (commit, run ID, branch) from the verified CI identity, never from the SBOM or request; the pipeline supplies only a component name (for monorepos) and the `sha256` digest of the output, which links the SBOM to build info and deployment records. With project-scoped tokens, record build details as self-reported.
 
 ### Policy Engine & Proxy Firewall
 - [ ] Policy rules scoped globally, per registry, or per repository:
