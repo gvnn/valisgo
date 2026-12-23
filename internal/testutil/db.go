@@ -17,7 +17,7 @@ var getTestDB = sync.OnceValues(func() (*gorm.DB, error) {
 	return database.NewConnection(driver, dsn)
 })
 
-func RunInTransaction(t *testing.T, testFn func(tx *gorm.DB)) {
+func begin(t *testing.T) *gorm.DB {
 	t.Helper()
 
 	db, err := getTestDB()
@@ -29,14 +29,13 @@ func RunInTransaction(t *testing.T, testFn func(tx *gorm.DB)) {
 	if tx.Error != nil {
 		t.Fatalf("failed to begin transaction: %v", tx.Error)
 	}
+	return tx
+}
 
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-			panic(r)
-		}
-		tx.Rollback()
-	}()
+func RunInTransaction(t *testing.T, testFn func(tx *gorm.DB)) {
+	t.Helper()
 
+	tx := begin(t)
+	defer tx.Rollback()
 	testFn(tx)
 }
