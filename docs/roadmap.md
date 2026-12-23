@@ -101,7 +101,7 @@ This is the core replacement for Xray and IQ Server, built directly into Valisgo
 - [ ] Set up River OSS (`riverqueue/river`) on Postgres with `--mode=all|api|worker` support and separate queues (`scans`, `feeds`, `webhooks`, `maintenance`).
 - [ ] Generate CycloneDX and SPDX SBOMs on upload and proxy cache using Go-native libraries (`osv-scalibr` / `syft` + `cyclonedx-go`).
 - [ ] Extract and index PURLs and SPDX licenses per blob in Postgres.
-- [ ] Add projects: a name, an owner to contact during an incident, and trust rules mapping CI identities to the project by stable ID (GitHub `repository_id`, GitLab `project_id`) rather than by name, which can change or be reused. Reject unknown CI identities by default, with optional auto-registration for allowed organizations. For CI without OIDC, support revocable tokens limited to one project.
+- [ ] Add projects: a name, an owner to contact during an incident, and trust rules mapping CI identities to the project by `(issuer, stable ID)` (GitHub `repository_id`, GitLab `project_id`) rather than by name, which can change or be reused, plus the default branch and release tag pattern. IDs are only unique within one issuer. Reject unknown CI identities by default, with optional auto-registration for allowed organizations. For CI without OIDC, support revocable tokens limited to one project.
 - [ ] Allow CI pipelines to upload application SBOMs. Take the project and build (commit, run ID, branch) from the verified CI identity, never from the SBOM or request; the pipeline supplies only a component name (for monorepos) and the `sha256` digest of the output, which links the SBOM to build info and deployment records. With project-scoped tokens, record build details as self-reported.
 
 ### Policy Engine & Proxy Firewall
@@ -115,7 +115,7 @@ This is the core replacement for Xray and IQ Server, built directly into Valisgo
 - [ ] Quarantine state for blocked artifacts and time-boxed waivers (VEX) with audit logs.
 - [ ] Automatic re-evaluation when advisory feeds update, plus webhook notifications.
 - [ ] Impact search ("find every repo/package using CVE-X, PURL-Y, or license-Z") across API, CLI, and UI, with SARIF output for CI.
-- [ ] "Who is exposed" report for a package version, version range, or CVE, combining the download log, application SBOMs, and (once available) build info. It must work by package and version alone, since a zero-day may not have a CVE or advisory yet. Present download counts as an estimate: one download can reach many machines, and local caches or direct downloads bypass Valisgo.
+- [ ] "Who is exposed" report for a package version, version range, or CVE, combining the download log, application SBOMs, and (once available) build info. It must work by package and version alone, since a zero-day may not have a CVE or advisory yet. Group results into deployed (any age or branch), current (latest default-branch build and supported releases), and other builds. Collapse other builds by default, except for malicious packages, where any build that installed one is an incident. Present download counts as an estimate: one download can reach many machines, and local caches or direct downloads bypass Valisgo.
 
 ---
 
