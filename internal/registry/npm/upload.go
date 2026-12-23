@@ -63,6 +63,21 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	pkgName := payload.Name
 	normalized := pkgName // For NPM we can just use the name as normalized
 
+	// Check for existing files before touching storage so published blobs
+	// cannot be overwritten by a republish or by another package reusing
+	// the same filename in this repository.
+	for filename := range payload.Attachments {
+		existing, err := p.packageFileStore.GetByFilenameAndRepository(filename, repo.ID)
+		if registry.HandleInternalError(w, err) {
+			return
+		}
+		if existing != nil {
+			slog.Warn("File already exists", "filename", filename, "repository", repo.Name)
+			http.Error(w, `{"error": "file already exists"}`, http.StatusConflict)
+			return
+		}
+	}
+
 	pkg, err := p.getOrCreatePackage(req.Context(), repo.ID, pkgName, normalized)
 	if registry.HandleInternalError(w, err) {
 		return
