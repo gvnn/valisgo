@@ -24,14 +24,21 @@ func NewBlobStorage(bucket *blob.Bucket) Storage {
 }
 
 func (s *blobStorage) Put(ctx context.Context, key string, data io.Reader) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	w, err := s.bucket.NewWriter(ctx, key, nil)
 	if err != nil {
 		return err
 	}
-	defer w.Close()
 
-	_, err = io.Copy(w, data)
-	return err
+	if _, err := io.Copy(w, data); err != nil {
+		cancel()
+		_ = w.Close()
+		return err
+	}
+
+	return w.Close()
 }
 
 func (s *blobStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
