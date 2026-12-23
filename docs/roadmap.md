@@ -17,38 +17,53 @@ Working today:
 
 ## Phase 1: Harden the Core
 
-Fix existing bugs and finish the basics for the four current protocols before expanding scope.
+Fix existing integrity, security, and correctness gaps across the four current protocols before expanding scope.
 
-### Bug Fixes & Security Hardening
+### Completed
 - [x] Handle `nil` registry/repository in `databaseValidationMiddleware` (currently panics when a name does not exist).
 - [x] Resolve upstream file URLs server-side from cached upstream metadata in PyPI and npm proxy downloads instead of trusting client `upstream` query params (prevents SSRF).
 - [x] Validate `return_to` in `/login` so only local relative paths are allowed (prevents open redirects).
 - [x] Check `w.Close()` errors in `BlobStorage.Put`.
 - [x] Return proper HTTP error codes on PyPI/npm proxy download failures instead of empty `200 OK`.
 - [x] Default `valisgo-cli proxy` and OAuth callback server to `127.0.0.1` instead of `0.0.0.0`.
-- [ ] Fix virtual repository member ordering (`priority asc` vs `desc` mismatch with seed data), prevent dependency confusion (private/local package names shadow downstream proxies), and clean up `FallbackResponseWriter` header handling.
-- [ ] Block uploads to `proxy` repositories consistently across all formats (currently only Go does this) and fix npm upload error handling/rollback.
-- [ ] Wire the `-log-level` server flag properly, add HTTP client timeouts in `internal/proxy`, and bundle `docs/openapi.yaml` in the Docker image.
+- [x] Fix virtual repository member ordering (`priority asc` vs `desc` mismatch with seed data).
 
-### Auth & RBAC
+### 1. Artifact Integrity & Storage
+- [ ] Migrate to content-addressed blob storage (`sha256` keys + `Blob` table) with multi-hash tracking (`sha256`, `sha1`, `sha512`, `md5`), writing to a temporary blob and committing in a DB transaction so published artifacts can never be silently overwritten or deleted by concurrent uploads.
+- [ ] Scope file lookups by `(package_id, filename)` instead of `(repository_id, filename)` so scoped npm packages (e.g. `@evil/core` vs `@babel/core`) and cross-package uploads cannot collide.
+- [ ] Verify upstream checksums on proxy downloads before caching or serving (PyPI SHA-256, npm SRI/`shasum`), proven with `TestTamperedDownloadIsNeverCachedOrServed`.
+- [ ] Preserve upstream/local safety metadata: PyPI `yanked`, `requires-python`, and provenance; local npm `dependencies`, `dist-tags` (don't clobber `latest` on `--tag beta`), and scoped npm package upload/download handling.
+- [ ] Block uploads to `proxy` repositories consistently across all formats (currently only Go does this) and fix npm upload error handling.
+- [ ] Register S3, GCS, and Azure drivers from `gocloud.dev/blob`.
+
+### 2. Proxy, Virtual Repo & Server Hardening
+- [ ] Fix `FallbackResponseWriter` header isolation on 404 fallback and remove unused `internal/server/registries/fallback.go`.
+- [ ] Prevent dependency confusion in virtual repos so local/private packages shadow downstream proxies and fail closed on local member errors (PyPI, npm, Go), proven with `TestPublicPackageCannotOverridePrivatePackage`.
+- [ ] Harden `valisgo-cli proxy` against CSRF/DNS rebinding: allow only loopback `Host` values and reject foreign `Origin` headers.
+- [ ] Return `404` on Go `/sumdb/.../supported` probes so `GOSUMDB` verification works through Valisgo without forcing `GOSUMDB=off`.
+- [ ] Block private and link-local/metadata IPs on upstream proxy connections and redirects (SSRF defense), with an explicit allowlist for internal upstreams.
+- [ ] Add HTTP server timeouts, `internal/proxy` client timeouts, upload/metadata size limits, and cache revalidation TTL/deduplication (avoid revalidating on every hit).
+- [ ] Wire the `-log-level` server flag properly and refuse unsafe defaults (`web-secret-key`, `sslmode=disable`) outside an explicit `--dev` mode.
+- [ ] Run the Docker container as a non-root user and bundle `docs/openapi.yaml` in the image.
+- [ ] Upgrade Go and vulnerable dependencies reported by `govulncheck` (`go-jose`, `x/net`, `x/text`, `grpc`, `otel`), and pin CI actions, Docker images, and scripts (remove unpinned `wait-for` download).
+
+### 3. Auth, RBAC & Audit
 - [ ] Store verified OIDC claims (`sub`, `groups`, `email`) in request context instead of discarding the token.
-- [ ] Replace the `"anon"` allow-all Casbin placeholder with default-deny per-registry and per-repository RBAC rules plus explicit admin bootstrap config.
-- [ ] Validate OIDC token audience against an allowlist of client IDs rather than `SkipClientIDCheck: true`.
-- [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`).
-- [ ] Implement Workload Identity Federation (`--wif-file`, `--wif-env`) for passwordless CI usage.
+- [ ] Validate OIDC token audience against an allowlist of client IDs rather than `SkipClientIDCheck: true`, with explicit negative tests (`TestTokenForAnotherAppIsRejected`, missing and expired tokens).
+- [ ] Add PKCE and `nonce` validation to the OIDC login flows.
+- [ ] Replace the `"anon"` allow-all Casbin placeholder with default-deny RBAC enforced on the resolved repository (covering `/registries`, `/browse`, and virtual repos), add a DB migration to delete the persisted `"anon"` rule, and add explicit admin bootstrap config, proven with `TestReadOnlyUserCannotPublish`.
+- [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`) and implement Workload Identity Federation (`--wif-file`, `--wif-env`) for CI.
+- [ ] Add an append-only audit log recording who published, deleted, or modified repositories/artifacts.
 
-### v0.1.0 Release & First-Run Experience
+### 4. Management API & v0.1.0 Release
+- [ ] Complete CRUD endpoints and validation for registries, repositories, and virtual repo members.
+- [ ] Add `valisgo-cli repository` subcommands (list, create, delete, attach/detach virtual members) and show virtual repository packages in `/browse`.
+- [ ] Trigger CI on `pull_request` in addition to `push`, and add `govulncheck`, Dependabot, and OpenSSF Scorecard.
 - [ ] Rename Go module from `valisgo` to `github.com/gvnn/valisgo` so `go install` works cleanly.
 - [ ] Make `docker compose up` work out of the box (run migrations, seed sample data, and avoid `/etc/hosts` hacks for Dex).
-- [ ] Rewrite `README.md` around the zero-dotfiles-token SSO proxy pitch, quick start, and honest alpha status; keep the full protocol roadmap here.
-- [ ] Add `SECURITY.md`, `CONTRIBUTING.md`, and release automation to tag `v0.1.0` with binaries and a container image.
-
-### Storage & Management API
-- [ ] Migrate to content-addressed blob storage (`sha256` keys + `Blob` table) with multi-hash tracking (`sha256`, `sha1`, `sha512`, `md5`).
-- [ ] Register S3, GCS, and Azure drivers from `gocloud.dev/blob`.
-- [ ] Complete CRUD endpoints and validation for registries, repositories, and virtual repo members.
-- [ ] Add `valisgo-cli repository` subcommands (list, create, delete, attach/detach virtual members).
-- [ ] Show virtual repository packages in `/browse`.
+- [ ] Add `SECURITY.md`, `CONTRIBUTING.md`, and a one-page `docs/threat-model.md` (what Valisgo protects against, what it doesn't, and token lifecycle).
+- [ ] Rewrite `README.md` around the zero-dotfiles-token SSO proxy pitch, quick start, honest alpha status, and links to the security tests; keep the full protocol checklist here.
+- [ ] Add release automation to tag `v0.1.0` with signed GitHub build provenance attestations, an SBOM, binaries, and a container image.
 
 ---
 
