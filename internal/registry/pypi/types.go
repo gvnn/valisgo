@@ -2,7 +2,6 @@ package pypi
 
 import (
 	"io"
-	"net/http"
 )
 
 type SimpleMeta struct {
@@ -44,21 +43,6 @@ type templateFile struct {
 	Size       int64
 	UploadTime string
 	Version    string
-}
-
-type trackedWriter struct {
-	http.ResponseWriter
-	written bool
-}
-
-func (tw *trackedWriter) Write(p []byte) (int, error) {
-	tw.written = true
-	return tw.ResponseWriter.Write(p)
-}
-
-func (tw *trackedWriter) WriteHeader(statusCode int) {
-	tw.written = true
-	tw.ResponseWriter.WriteHeader(statusCode)
 }
 
 type uploadMetadata struct {

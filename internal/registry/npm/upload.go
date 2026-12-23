@@ -2,47 +2,15 @@ package npm
 
 import (
 	"bytes"
-	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-
 
 	"valisgo/internal/domain"
 	"valisgo/internal/registry"
 )
-
-func (p *NPMProtocol) getOrCreatePackage(ctx context.Context, repoID uint, name, normalizedName string) (*domain.Package, error) {
-	pkg, err := p.packageStore.GetByNormalizedNameAndRepository(normalizedName, repoID)
-	if err != nil {
-		return nil, err
-	}
-	if pkg != nil {
-		return pkg, nil
-	}
-
-	newPkg := &domain.Package{
-		Name:           name,
-		NormalizedName: normalizedName,
-		RepositoryID:   repoID,
-	}
-
-	err = p.packageStore.Create(newPkg)
-	if err == nil {
-		return newPkg, nil
-	}
-
-	existingPkg, errGet := p.packageStore.GetByNormalizedNameAndRepository(normalizedName, repoID)
-	if errGet == nil && existingPkg != nil {
-		return existingPkg, nil
-	}
-
-	return nil, err
-}
 
 func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	repo := domain.RepositoryFromContext(req.Context())
@@ -67,13 +35,11 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	}
 
 	pkgName := payload.Name
-	normalized := pkgName // For NPM we can just use the name as normalized
 
-	// Check for existing files before touching storage so published blobs
-	// cannot be overwritten by a republish or by another package reusing
-	// the same filename in this repository.
+	// Check every attachment before storing any, so that a conflict rejects the
+	// whole publish.
 	for filename := range payload.Attachments {
-		existing, err := p.packageFileStore.GetByFilenameAndRepository(filename, repo.ID)
+		existing, err := p.artifacts.Find(newFile(repo.ID, 0, pkgName, filename))
 		if registry.HandleInternalError(w, err) {
 			return
 		}
@@ -84,7 +50,7 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	pkg, err := p.getOrCreatePackage(req.Context(), repo.ID, pkgName, normalized)
+	pkg, err := p.artifacts.EnsurePackage(repo.ID, pkgName, pkgName)
 	if registry.HandleInternalError(w, err) {
 		return
 	}
@@ -96,32 +62,8 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 
-		// Save to storage
-		blobKey := fmt.Sprintf("%d/%s", repo.ID, filename)
-		reader := bytes.NewReader(data)
-		hasher := sha256.New()
-		tee := io.TeeReader(reader, hasher)
-
-		if err := p.storage.Put(req.Context(), blobKey, tee); err != nil {
-			slog.Error("Failed to store file", "filename", filename, "error", err)
-			continue
-		}
-
-		hashString := fmt.Sprintf("%x", hasher.Sum(nil))
-
-		version := extractVersion(filename, pkgName)
-
-		pkgFile := &domain.PackageFile{
-			PackageID: pkg.ID,
-			Version:   version,
-			Filename:  filename,
-			Hash:      hashString,
-			Size:      int64(len(data)),
-			BlobKey:   blobKey,
-		}
-
-		if err := p.packageFileStore.Create(pkgFile); err != nil {
-			slog.Error("Failed to save file metadata", "error", err)
+		if err := p.artifacts.Publish(req.Context(), newFile(repo.ID, pkg.ID, pkgName, filename), bytes.NewReader(data)); err != nil {
+			slog.Error("Failed to publish file", "filename", filename, "error", err)
 			continue
 		}
 	}

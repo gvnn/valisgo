@@ -2,22 +2,22 @@ package pypi
 
 import (
 	"embed"
+	"fmt"
 	"html/template"
 
+	"valisgo/internal/artifact"
 	"valisgo/internal/domain"
 	"valisgo/internal/proxy"
 	"valisgo/internal/storage"
 
 	"github.com/go-chi/chi/v5"
-	"golang.org/x/sync/singleflight"
 )
 
 type PyPIProtocol struct {
 	packageStore     domain.PackageStore
 	packageFileStore domain.PackageFileStore
-	storage          storage.Storage
 	cacheService     *proxy.CacheService
-	downloadSF       singleflight.Group
+	artifacts        *artifact.Service
 }
 
 //go:embed templates/*.html
@@ -32,8 +32,8 @@ func NewPyPIProtocol(packageStore domain.PackageStore, packageFileStore domain.P
 	return &PyPIProtocol{
 		packageStore:     packageStore,
 		packageFileStore: packageFileStore,
-		storage:          storage,
 		cacheService:     cacheService,
+		artifacts:        artifact.NewService(packageStore, packageFileStore, storage, cacheService),
 	}
 }
 
@@ -48,4 +48,22 @@ func (p *PyPIProtocol) MountRoutes() chi.Router {
 	return r
 }
 
+// newFile describes a distribution file. Files are stored by filename alone, so
+// they have to be unique across the whole repository.
+func newFile(repoID, packageID uint, version, filename string) artifact.File {
+	return artifact.File{
+		RepositoryID:       repoID,
+		PackageID:          packageID,
+		Version:            version,
+		Filename:           filename,
+		BlobKey:            fmt.Sprintf("%d/%s", repoID, filename),
+		UniqueInRepository: true,
+	}
+}
 
+func downloadHeaders(filename string) map[string]string {
+	return map[string]string{
+		"Content-Type":        "application/octet-stream",
+		"Content-Disposition": fmt.Sprintf("attachment; filename=\"%s\"", filename),
+	}
+}

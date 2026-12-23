@@ -3,6 +3,7 @@ package golang
 import (
 	"net/http"
 
+	"valisgo/internal/artifact"
 	"valisgo/internal/domain"
 	"valisgo/internal/proxy"
 	"valisgo/internal/storage"
@@ -14,8 +15,8 @@ func NewGoProtocol(packageStore domain.PackageStore, packageFileStore domain.Pac
 	return &GoProtocol{
 		packageStore:     packageStore,
 		packageFileStore: packageFileStore,
-		storage:          storage,
 		cacheService:     cacheService,
+		artifacts:        artifact.NewService(packageStore, packageFileStore, storage, cacheService),
 	}
 }
 

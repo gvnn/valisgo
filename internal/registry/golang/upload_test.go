@@ -60,16 +60,21 @@ func (s *memPackageFileStore) Create(file *domain.PackageFile) error {
 	return nil
 }
 
-// newUploadRouter uses real file storage because in-memory storage compares
+// newUploadStorage uses real file storage because in-memory storage compares
 // keys exactly and would hide names that resolve to the same file.
-func newUploadRouter(t *testing.T) (chi.Router, storage.Storage) {
+func newUploadStorage(t *testing.T) storage.Storage {
 	t.Helper()
 	bucket, err := fileblob.OpenBucket(t.TempDir(), nil)
 	if err != nil {
 		t.Fatalf("failed to open bucket: %v", err)
 	}
 	t.Cleanup(func() { bucket.Close() })
-	st := storage.NewBlobStorage(bucket)
+	return storage.NewBlobStorage(bucket)
+}
+
+func newUploadRouter(t *testing.T) (chi.Router, storage.Storage) {
+	t.Helper()
+	st := newUploadStorage(t)
 	return NewGoProtocol(&memPackageStore{}, &memPackageFileStore{}, st, proxy.NewCacheService(st)).MountRoutes(), st
 }
 

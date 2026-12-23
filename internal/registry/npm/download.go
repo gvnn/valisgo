@@ -2,10 +2,7 @@ package npm
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -35,7 +32,7 @@ func (p *NPMProtocol) handleDownload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if pkgFile != nil {
-		p.serveFileFromStorage(w, req, pkgFile)
+		p.artifacts.Serve(w, req, pkgFile, downloadHeaders)
 		return
 	}
 
@@ -100,78 +97,10 @@ func (p *NPMProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, re
 		return
 	}
 
-	blobKey := fmt.Sprintf("%d/%s", repo.ID, filename)
-
-	pkg, err := p.getOrCreatePackage(req.Context(), repo.ID, pkgName, pkgName)
+	pkg, err := p.artifacts.EnsurePackage(repo.ID, pkgName, pkgName)
 	if registry.HandleInternalError(w, err) {
 		return
 	}
 
-	tw := &trackedWriter{ResponseWriter: w}
-
-	_, err, _ = p.downloadSF.Do(blobKey, func() (interface{}, error) {
-		pkgFile, err := p.packageFileStore.GetByFilenameAndRepository(filename, repo.ID)
-		if err == nil && pkgFile != nil {
-			return nil, nil
-		}
-
-		err = p.cacheService.StreamAndSave(req.Context(), tw, upstreamURL, func(r io.Reader, size int64) error {
-			return p.saveProxiedFile(req.Context(), r, size, repo.ID, pkg, filename, blobKey)
-		})
-		return nil, err
-	})
-
-	if err != nil {
-		slog.Error("Error during proxy download", "error", err)
-		registry.WriteProxyDownloadError(w, tw.written, err)
-		return
-	}
-
-	if tw.written {
-		return
-	}
-
-	pkgFile, err := p.packageFileStore.GetByFilenameAndRepository(filename, repo.ID)
-	if registry.HandleInternalError(w, err) {
-		return
-	}
-	if pkgFile == nil {
-		http.Error(w, "file not found", http.StatusNotFound)
-		return
-	}
-	p.serveFileFromStorage(w, req, pkgFile)
-}
-
-func (p *NPMProtocol) saveProxiedFile(ctx context.Context, r io.Reader, size int64, repoID uint, pkg *domain.Package, filename, blobKey string) error {
-	hasher := sha256.New()
-	tee := io.TeeReader(r, hasher)
-
-	if err := p.storage.Put(ctx, blobKey, tee); err != nil {
-		return err
-	}
-
-	hashString := fmt.Sprintf("%x", hasher.Sum(nil))
-
-	pkgFile := &domain.PackageFile{
-		PackageID: pkg.ID,
-		Version:   extractVersion(filename, pkg.Name),
-		Filename:  filename,
-		Hash:      hashString,
-		Size:      size,
-		BlobKey:   blobKey,
-	}
-
-	return p.packageFileStore.Create(pkgFile)
-}
-
-func (p *NPMProtocol) serveFileFromStorage(w http.ResponseWriter, req *http.Request, pkgFile *domain.PackageFile) {
-	reader, err := p.storage.Get(req.Context(), pkgFile.BlobKey)
-	if err != nil {
-		http.Error(w, "failed to read file from storage", http.StatusInternalServerError)
-		return
-	}
-	defer reader.Close()
-
-	w.Header().Set("Content-Type", "application/octet-stream")
-	io.Copy(w, reader)
+	p.artifacts.FetchAndServe(w, req, newFile(repo.ID, pkg.ID, pkgName, filename), upstreamURL, downloadHeaders)
 }

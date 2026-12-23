@@ -1,30 +1,29 @@
 package npm
 
 import (
-	"net/http"
+	"fmt"
 
+	"valisgo/internal/artifact"
 	"valisgo/internal/domain"
 	"valisgo/internal/proxy"
 	"valisgo/internal/storage"
 
 	"github.com/go-chi/chi/v5"
-	"golang.org/x/sync/singleflight"
 )
 
 type NPMProtocol struct {
 	packageStore     domain.PackageStore
 	packageFileStore domain.PackageFileStore
-	storage          storage.Storage
 	cacheService     *proxy.CacheService
-	downloadSF       singleflight.Group
+	artifacts        *artifact.Service
 }
 
 func NewNPMProtocol(packageStore domain.PackageStore, packageFileStore domain.PackageFileStore, storage storage.Storage, cacheService *proxy.CacheService) *NPMProtocol {
 	return &NPMProtocol{
 		packageStore:     packageStore,
 		packageFileStore: packageFileStore,
-		storage:          storage,
 		cacheService:     cacheService,
+		artifacts:        artifact.NewService(packageStore, packageFileStore, storage, cacheService),
 	}
 }
 
@@ -42,17 +41,17 @@ func (p *NPMProtocol) MountRoutes() chi.Router {
 	return r
 }
 
-type trackedWriter struct {
-	http.ResponseWriter
-	written bool
-}
+var downloadHeaders = map[string]string{"Content-Type": "application/octet-stream"}
 
-func (tw *trackedWriter) Write(b []byte) (int, error) {
-	tw.written = true
-	return tw.ResponseWriter.Write(b)
-}
-
-func (tw *trackedWriter) WriteHeader(statusCode int) {
-	tw.written = true
-	tw.ResponseWriter.WriteHeader(statusCode)
+// newFile describes a tarball. Tarballs are stored by filename alone, so they
+// have to be unique across the whole repository.
+func newFile(repoID, packageID uint, pkgName, filename string) artifact.File {
+	return artifact.File{
+		RepositoryID:       repoID,
+		PackageID:          packageID,
+		Version:            extractVersion(filename, pkgName),
+		Filename:           filename,
+		BlobKey:            fmt.Sprintf("%d/%s", repoID, filename),
+		UniqueInRepository: true,
+	}
 }
