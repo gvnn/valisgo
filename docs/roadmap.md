@@ -70,8 +70,10 @@ Small, independent fixes that do not need to wait for the storage redesign. Each
 - [ ] Add PKCE and `nonce` validation to the OIDC login flows.
 - [ ] Replace the `"anon"` allow-all Casbin placeholder with default-deny RBAC enforced on the resolved repository (covering `/registries`, `/browse`, and virtual repos), add a DB migration to delete the persisted `"anon"` rule, and add explicit admin bootstrap config, proven with `TestReadOnlyUserCannotPublish`. Decide how virtual repo access applies to members: npm and PyPI metadata link downloads to the member repository, not the virtual one.
 - [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`) and implement Workload Identity Federation (`--wif-file`, `--wif-env`) for CI. Both flags are already exposed but do nothing.
+- [ ] Support multiple trusted OIDC issuers on the server, each with its own allowed audiences and claim rules, so CI tokens (GitHub Actions, GitLab) are accepted alongside the company login. Only one issuer is supported today, so the CLI side of Workload Identity Federation is not enough on its own.
 - [ ] Accept tokens as HTTP Basic passwords (with a `WWW-Authenticate` challenge) so `pip`, `npm`, and later Maven and Docker can authenticate in CI without the local proxy.
 - [ ] Add an append-only audit log recording who published, deleted, or modified repositories/artifacts.
+- [ ] Add a download log recording user or CI identity, package, version, repository, time, and client IP, with configurable retention. Depends on keeping verified OIDC claims. Start collecting early: download history cannot be reconstructed after an incident.
 
 ### 5. Management API & v0.1.0 Release
 - [ ] Complete CRUD endpoints for registries, repositories, and virtual repo members (members can only be created by the seed script today). Validate names, formats, types, and upstream URLs; reject unsupported combinations such as Generic `proxy` or nested virtual repos; and stop decoding requests straight into the database model, which lets clients set `ID`.
@@ -99,18 +101,21 @@ This is the core replacement for Xray and IQ Server, built directly into Valisgo
 - [ ] Set up River OSS (`riverqueue/river`) on Postgres with `--mode=all|api|worker` support and separate queues (`scans`, `feeds`, `webhooks`, `maintenance`).
 - [ ] Generate CycloneDX and SPDX SBOMs on upload and proxy cache using Go-native libraries (`osv-scalibr` / `syft` + `cyclonedx-go`).
 - [ ] Extract and index PURLs and SPDX licenses per blob in Postgres.
-- [ ] Allow CI pipelines to upload application SBOMs linked to builds.
+- [ ] Add projects: a name, an owner to contact during an incident, and trust rules mapping CI identities to the project by `(issuer, stable ID)` (GitHub `repository_id`, GitLab `project_id`) rather than by name, which can change or be reused, plus the default branch and release tag pattern. IDs are only unique within one issuer. Reject unknown CI identities by default, with optional auto-registration for allowed organizations. For CI without OIDC, support revocable tokens limited to one project.
+- [ ] Allow CI pipelines to upload application SBOMs. Take the project and build (commit, run ID, branch) from the verified CI identity, never from the SBOM or request; the pipeline supplies only a component name (for monorepos) and the `sha256` digest of the output, which links the SBOM to build info and deployment records. With project-scoped tokens, record build details as self-reported.
 
 ### Policy Engine & Proxy Firewall
 - [ ] Policy rules scoped globally, per registry, or per repository:
   - Release-age cooldown (block or hide packages published less than N hours ago). Ship this first: it needs only upstream timestamps, not feeds, SBOMs, or workers.
+  - Manual emergency blocklist by package, version/range, or PURL so admins can block a zero-day immediately before an advisory exists. Applies to local repositories and already-cached files too, and records who blocked what and why. Ship alongside the cooldown: it needs no feeds, SBOMs, or workers either.
   - Block known malicious packages.
   - Block by CVE severity, CVSS, KEV presence, or EPSS score.
   - Block or flag disallowed SPDX licenses.
-- [ ] Synchronous enforcement in proxy and virtual metadata/download paths.
+- [ ] Synchronous enforcement in local, proxy, and virtual metadata/download paths.
 - [ ] Quarantine state for blocked artifacts and time-boxed waivers (VEX) with audit logs.
 - [ ] Automatic re-evaluation when advisory feeds update, plus webhook notifications.
 - [ ] Impact search ("find every repo/package using CVE-X, PURL-Y, or license-Z") across API, CLI, and UI, with SARIF output for CI.
+- [ ] "Who is exposed" report for a package version, version range, or CVE, combining the download log, application SBOMs, and (once available) build info. It must work by package and version alone, since a zero-day may not have a CVE or advisory yet. Group results into deployed (any age or branch), current (latest default-branch build and supported releases), and other builds. Collapse other builds by default, except for malicious packages, where any build that installed one is an incident. Present download counts as an estimate: one download can reach many machines, and local caches or direct downloads bypass Valisgo.
 
 ---
 
@@ -132,6 +137,7 @@ Add the remaining major formats in order of demand:
 Features needed to run Valisgo as a company-wide artifact hub:
 
 - [ ] **Build Info & Promotion** — record which artifacts a CI build produced and consumed; promote artifacts across repos (`dev` -> `staging` -> `release`) gated by passing security and license policies.
+- [ ] **Deployment Records** — let CI/CD pipelines and Kubernetes report which artifacts are deployed where, so the exposure report can count affected systems rather than only downloads and builds.
 - [ ] **Retention & Garbage Collection** — policies to prune old versions/snapshots and expire unused proxy cache entries (basic blob GC lands in Phase 1).
 - [ ] **Web UI Upgrade** — searchable artifact browser, SBOM & dependency tree viewer, vulnerability/license dashboards, policy editor, and quarantine approval queue.
 - [ ] **Observability & Operations** — Prometheus metrics, OpenTelemetry tracing, stateless horizontal scaling (separate API and worker modes, Casbin policy reload across replicas), and repository replication/federation.
