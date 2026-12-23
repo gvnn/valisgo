@@ -68,7 +68,7 @@ jobs:
           docker run -d --name dex \
             -p 5556:5556 \
             -v ${{ github.workspace }}/configs/dex_config.yaml:/etc/dex/config.docker.yaml:ro \
-            dexidp/dex
+            dexidp/dex:v2.46.1
           echo "127.0.0.1 dex" | sudo tee -a /etc/hosts
           echo "Waiting for Dex to be ready..."
           ./wait-for http://dex:5556/dex/healthz -t 30 -- echo "Dex is up!"

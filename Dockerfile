@@ -1,4 +1,4 @@
-FROM golang:alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /app
 
@@ -11,7 +11,7 @@ COPY . .
 
 RUN make build
 
-FROM alpine:latest
+FROM alpine:3.25
 
 WORKDIR /app
 
