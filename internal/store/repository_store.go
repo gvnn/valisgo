@@ -22,7 +22,7 @@ func (s *repositoryStore) All() ([]*domain.Repository, error) {
 	var repositories []*domain.Repository
 	err := s.db.Preload("Registry").
 		Preload("VirtualMembers", func(db *gorm.DB) *gorm.DB {
-			return db.Order("priority desc")
+			return db.Order("priority asc")
 		}).
 		Preload("VirtualMembers.MemberRepo").
 		Find(&repositories).Error
@@ -34,7 +34,7 @@ func (s *repositoryStore) GetByNameAndRegistryID(name string, registryID uint) (
 
 	err := s.db.Preload("Registry").
 		Preload("VirtualMembers", func(db *gorm.DB) *gorm.DB {
-			return db.Order("priority desc")
+			return db.Order("priority asc")
 		}).
 		Preload("VirtualMembers.MemberRepo").
 		Where("name = ? AND registry_id = ?", name, registryID).
