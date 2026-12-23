@@ -52,7 +52,7 @@ func (p *FileProtocol) handleDownload(w http.ResponseWriter, req *http.Request) 
 	}
 
 	if repo.Type == domain.RepositoryTypeVirtual {
-		registry.DispatchVirtualDownload(w, req, repo, p.MountRoutes())
+		registry.DispatchVirtualDownload(w, req, repo.VirtualMembers, p.MountRoutes())
 		return
 	}
 

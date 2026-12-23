@@ -21,7 +21,7 @@ func (p *PyPIProtocol) handleDownload(w http.ResponseWriter, req *http.Request) 
 	slog.Info("Handling PyPI file download", "repository", repo.Name, "filename", filename, "type", repo.Type)
 
 	if repo.Type == domain.RepositoryTypeVirtual {
-		registry.DispatchVirtualDownload(w, req, repo, p.MountRoutes())
+		registry.DispatchVirtualDownload(w, req, repo.VirtualMembers, p.MountRoutes())
 		return
 	}
 

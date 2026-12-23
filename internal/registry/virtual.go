@@ -45,10 +45,10 @@ func (fw *fallbackResponseWriter) Write(p []byte) (int, error) {
 	return fw.w.Write(p)
 }
 
-// DispatchVirtualDownload offers the request to each member in order and sends
+// DispatchVirtualDownload offers the request to the members in order and sends
 // the first response that is not a 404.
-func DispatchVirtualDownload(w http.ResponseWriter, req *http.Request, repo *domain.Repository, protoRouter chi.Router) {
-	for _, member := range repo.VirtualMembers {
+func DispatchVirtualDownload(w http.ResponseWriter, req *http.Request, members []domain.VirtualRepoMember, protoRouter chi.Router) {
+	for _, member := range members {
 		ctx := context.WithValue(req.Context(), domain.RepoCtxKey, &member.MemberRepo)
 		fw := &fallbackResponseWriter{w: w, header: make(http.Header)}
 		protoRouter.ServeHTTP(fw, req.WithContext(ctx))
