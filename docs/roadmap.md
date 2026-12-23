@@ -25,16 +25,23 @@ Fix existing bugs and finish the basics for the four current protocols before ex
 - [x] Validate `return_to` in `/login` so only local relative paths are allowed (prevents open redirects).
 - [x] Check `w.Close()` errors in `BlobStorage.Put`.
 - [x] Return proper HTTP error codes on PyPI/npm proxy download failures instead of empty `200 OK`.
-- [ ] Fix virtual repository member ordering (`priority asc` vs `desc` mismatch with seed data) and clean up `FallbackResponseWriter` header handling.
+- [x] Default `valisgo-cli proxy` and OAuth callback server to `127.0.0.1` instead of `0.0.0.0`.
+- [ ] Fix virtual repository member ordering (`priority asc` vs `desc` mismatch with seed data), prevent dependency confusion (private/local package names shadow downstream proxies), and clean up `FallbackResponseWriter` header handling.
 - [ ] Block uploads to `proxy` repositories consistently across all formats (currently only Go does this) and fix npm upload error handling/rollback.
 - [ ] Wire the `-log-level` server flag properly, add HTTP client timeouts in `internal/proxy`, and bundle `docs/openapi.yaml` in the Docker image.
 
 ### Auth & RBAC
 - [ ] Store verified OIDC claims (`sub`, `groups`, `email`) in request context instead of discarding the token.
-- [ ] Replace the `"anon"` Casbin placeholder with real per-registry and per-repository RBAC rules.
+- [ ] Replace the `"anon"` allow-all Casbin placeholder with default-deny per-registry and per-repository RBAC rules plus explicit admin bootstrap config.
 - [ ] Validate OIDC token audience against an allowlist of client IDs rather than `SkipClientIDCheck: true`.
 - [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`).
 - [ ] Implement Workload Identity Federation (`--wif-file`, `--wif-env`) for passwordless CI usage.
+
+### v0.1.0 Release & First-Run Experience
+- [ ] Rename Go module from `valisgo` to `github.com/gvnn/valisgo` so `go install` works cleanly.
+- [ ] Make `docker compose up` work out of the box (run migrations, seed sample data, and avoid `/etc/hosts` hacks for Dex).
+- [ ] Rewrite `README.md` around the zero-dotfiles-token SSO proxy pitch, quick start, and honest alpha status; keep the full protocol roadmap here.
+- [ ] Add `SECURITY.md`, `CONTRIBUTING.md`, and release automation to tag `v0.1.0` with binaries and a container image.
 
 ### Storage & Management API
 - [ ] Migrate to content-addressed blob storage (`sha256` keys + `Blob` table) with multi-hash tracking (`sha256`, `sha1`, `sha512`, `md5`).

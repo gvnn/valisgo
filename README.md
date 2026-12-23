@@ -124,7 +124,7 @@ The server side (`internal/auth`) verifies every incoming request via OIDC middl
 # 1. Authenticate — opens your browser against the OIDC provider
 valisgo-cli login
 
-# 2. Start the local proxy (defaults to 0.0.0.0:9000, upstream = --address)
+# 2. Start the local proxy (defaults to 127.0.0.1:9000, upstream = --address)
 valisgo-cli proxy
 
 # 3. Point your package manager at the proxy, e.g.
@@ -134,7 +134,7 @@ GOPROXY=http://localhost:9000 go get ...
 valisgo-cli logout
 ```
 
-`login` runs the OAuth2 authorization-code flow: it spins up a short-lived local callback server (`http://0.0.0.0:8585/callback`), opens the browser to the provider, validates a CSRF `state` parameter, exchanges the code for tokens, and stores the **refresh token** in your OS keyring (via `go-keyring`). Only the refresh token is persisted; short-lived access/ID tokens are minted on demand by the proxy.
+`login` runs the OAuth2 authorization-code flow: it spins up a short-lived local callback server (`http://127.0.0.1:8585/callback`), opens the browser to the provider, validates a CSRF `state` parameter, exchanges the code for tokens, and stores the **refresh token** in your OS keyring (via `go-keyring`). Only the refresh token is persisted; short-lived access/ID tokens are minted on demand by the proxy.
 
 ### Configuration
 
@@ -152,7 +152,7 @@ Proxy-specific flags:
 | Flag             | Env var                      | Default            | Purpose                  |
 | ---------------- | ---------------------------- | ------------------ | ------------------------ |
 | `--port`         | `VALISGO_PROXY_PORT`         | `9000`             | Local proxy port         |
-| `--bind-address` | `VALISGO_PROXY_BIND_ADDRESS` | `0.0.0.0`          | Local proxy bind address |
+| `--bind-address` | `VALISGO_PROXY_BIND_ADDRESS` | `127.0.0.1`        | Local proxy bind address |
 | `--upstream`     | —                            | global `--address` | Registry to forward to   |
 
 The server reads its own OIDC config from `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL`, and `OIDC_SCOPES`.

@@ -16,7 +16,7 @@ web:
 staticClients:
   - id: valisgo-cli
     redirectURIs:
-      - http://0.0.0.0:8585/callback
+      - http://127.0.0.1:8585/callback
     name: valisgo-cli
     public: true
   - id: valisgo-web
