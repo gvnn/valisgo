@@ -29,7 +29,7 @@ services:
         condition: service_started
 
   dex:
-    image: dexidp/dex
+    image: dexidp/dex:v2.46.1
     container_name: dex
     restart: on-failure
     ports:
