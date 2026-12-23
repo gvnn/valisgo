@@ -7,11 +7,13 @@ This document tracks the path from Valisgo's current state to a full open-source
 Working today:
 
 - Four package formats: Generic (`file`), PyPI, npm, and Go modules.
-- `local`, `proxy`, and `virtual` repositories with metadata caching and streaming proxy downloads.
+- `local`, `proxy`, and `virtual` repositories with metadata caching and streaming proxy downloads (Generic has no `proxy` mode yet).
 - OIDC authentication (browser login + CLI login/logout + local auth-injecting proxy).
-- Basic management API for listing/creating registries and repositories, plus a generated CLI client.
+- Basic management API for listing/creating registries and repositories, plus a generated CLI client (which only works through `valisgo-cli proxy` until it can send a token itself).
 - Simple read-only web UI (`/browse`).
 - PostgreSQL + Atlas migrations, local filesystem blob storage, and CI running unit + end-to-end protocol tests.
+
+Known to be broken today: scoped npm packages, immutability of published npm/Go/PyPI files, and any authorization beyond "has a valid token". See Phase 1.
 
 ---
 
@@ -28,35 +30,51 @@ Fix existing integrity, security, and correctness gaps across the four current p
 - [x] Default `valisgo-cli proxy` and OAuth callback server to `127.0.0.1` instead of `0.0.0.0`.
 - [x] Fix virtual repository member ordering (`priority asc` vs `desc` mismatch with seed data).
 
-### 1. Artifact Integrity & Storage
-- [ ] Migrate to content-addressed blob storage (`sha256` keys + `Blob` table) with multi-hash tracking (`sha256`, `sha1`, `sha512`, `md5`), writing to a temporary blob and committing in a DB transaction so published artifacts can never be silently overwritten or deleted by concurrent uploads.
-- [ ] Scope file lookups by `(package_id, filename)` instead of `(repository_id, filename)` so scoped npm packages (e.g. `@evil/core` vs `@babel/core`) and cross-package uploads cannot collide.
-- [ ] Verify upstream checksums on proxy downloads before caching or serving (PyPI SHA-256, npm SRI/`shasum`), proven with `TestTamperedDownloadIsNeverCachedOrServed`.
-- [ ] Preserve upstream/local safety metadata: PyPI `yanked`, `requires-python`, and provenance; local npm `dependencies`, `dist-tags` (don't clobber `latest` on `--tag beta`), and scoped npm package upload/download handling.
-- [ ] Block uploads to `proxy` repositories consistently across all formats (currently only Go does this) and fix npm upload error handling.
+### 1. Fix First: Broken Behavior in Shipped Protocols
+Small, independent fixes that do not need to wait for the storage redesign. Each needs a regression test.
+
+- [ ] Stop overwriting published files. No race is needed today: republishing an existing npm version replaces the blob and returns `201`; Go replaces the blob and then returns `500`; and a PyPI upload for package `evil` can replace a file belonging to package `victim` by reusing its filename. Return `409` before touching storage, and never delete a pre-existing blob on rollback (PyPI, Generic).
+- [ ] Fix scoped npm packages. Clients request metadata as `/@scope%2fname`, which returns `400`, so scoped installs fail through every repository type. Scoped publishes also return `201` but store the version as `unknown`, and the tarball then returns `404`. Add a scoped package to the npm integration test.
+- [ ] Map upstream metadata errors correctly: a missing package upstream currently returns `500` (npm, Go) or `502` (PyPI) instead of `404`, which breaks client fallback such as `GOPROXY=valisgo,direct`.
+- [ ] Implement Go `/@latest` (currently `400`), needed for modules without tagged versions, in all three repository types.
+- [ ] Return errors for npm uploads that fail or do nothing. Storage and database failures are logged but still answer `201`, as do `npm deprecate`-style requests without attachments.
+- [ ] Validate uploads against their target: npm payload name must match the URL, and PyPI filenames must match the declared name and version.
+- [ ] Block uploads to `proxy` repositories in PyPI, npm, and Generic (only Go does this today).
+- [ ] Persist rotated refresh tokens in `valisgo-cli proxy`. The keyring is only written at login, so providers that rotate refresh tokens can force a new login after the proxy restarts.
+
+### 2. Artifact Integrity & Storage
+- [ ] Migrate to content-addressed blob storage (`sha256` keys + `Blob` table) with multi-hash tracking (`sha256`, `sha1`, `sha512`, `md5`), writing to a temporary blob and committing in a DB transaction so concurrent uploads cannot overwrite or delete published artifacts either. Include a migration for existing `{repoID}/{path}` blobs and basic GC of unreferenced and abandoned temporary blobs, since repository deletion depends on it.
+- [ ] Scope file lookups by `(package_id, filename)` instead of `(repository_id, filename)` so scoped npm packages (e.g. `@evil/core` vs `@babel/core`) and cross-package uploads cannot collide. PyPI download URLs (`/packages/{filename}`) carry no package name today, so they must change too.
+- [ ] Verify upstream checksums on proxy downloads before caching or serving (PyPI SHA-256, npm SRI/`shasum`), proven with `TestTamperedDownloadIsNeverCachedOrServed`. This means spooling to a temporary blob and serving after verification, replacing the current `TeeReader` streaming described in `architecture.md`.
+- [ ] Decouple shared upstream fetches from the first caller: a client disconnect currently cancels the fetch for every request waiting on it. Also handle upstream responses without a length, which are recorded with size `-1`.
+- [ ] Preserve upstream/local safety metadata: PyPI `yanked`, `requires-python`, and provenance; local npm `dependencies`, `dist-tags` (don't clobber `latest` on `--tag beta`; it is currently whichever row the database returns last).
+- [ ] Support `HEAD` (currently `405`), `Range`, `ETag`, and `Content-Length` on artifact downloads.
 - [ ] Register S3, GCS, and Azure drivers from `gocloud.dev/blob`.
 
-### 2. Proxy, Virtual Repo & Server Hardening
+### 3. Proxy, Virtual Repo & Server Hardening
 - [ ] Fix `FallbackResponseWriter` header isolation on 404 fallback and remove unused `internal/server/registries/fallback.go`.
 - [ ] Prevent dependency confusion in virtual repos so local/private packages shadow downstream proxies and fail closed on local member errors (PyPI, npm, Go), proven with `TestPublicPackageCannotOverridePrivatePackage`.
 - [ ] Harden `valisgo-cli proxy` against CSRF/DNS rebinding: allow only loopback `Host` values and reject foreign `Origin` headers.
 - [ ] Return `404` on Go `/sumdb/.../supported` probes so `GOSUMDB` verification works through Valisgo without forcing `GOSUMDB=off`.
 - [ ] Block private and link-local/metadata IPs on upstream proxy connections and redirects (SSRF defense), with an explicit allowlist for internal upstreams.
-- [ ] Add HTTP server timeouts, `internal/proxy` client timeouts, upload/metadata size limits, and cache revalidation TTL/deduplication (avoid revalidating on every hit).
+- [ ] Add HTTP server timeouts, `internal/proxy` client timeouts, upload/metadata size limits, and cache revalidation TTL/deduplication (avoid revalidating on every hit). Define what happens when upstream removes a package: today its cached metadata is served forever, which matters when the removal was for malware.
+- [ ] Add graceful shutdown, `/healthz` and `/readyz` endpoints, and a configurable listen address (`:8080` is hardcoded).
+- [ ] Add a configured public URL and only trust `X-Forwarded-*` headers from known proxies; npm tarball URLs are built from them today.
 - [ ] Wire the `-log-level` server flag properly and refuse unsafe defaults (`web-secret-key`, `sslmode=disable`) outside an explicit `--dev` mode.
 - [ ] Run the Docker container as a non-root user and bundle `docs/openapi.yaml` in the image.
-- [ ] Upgrade Go and vulnerable dependencies reported by `govulncheck` (`go-jose`, `x/net`, `x/text`, `grpc`, `otel`), and pin CI actions, Docker images, and scripts (remove unpinned `wait-for` download).
+- [ ] Upgrade Go and dependencies with known advisories (`go-jose`, `x/net`, `x/text`, `x/crypto`, `grpc`, `otel`, `chi`; use `govulncheck` to see which are reachable), and pin CI actions, Docker images, and scripts (remove unpinned `wait-for` download).
 
-### 3. Auth, RBAC & Audit
+### 4. Auth, RBAC & Audit
 - [ ] Store verified OIDC claims (`sub`, `groups`, `email`) in request context instead of discarding the token.
 - [ ] Validate OIDC token audience against an allowlist of client IDs rather than `SkipClientIDCheck: true`, with explicit negative tests (`TestTokenForAnotherAppIsRejected`, missing and expired tokens).
 - [ ] Add PKCE and `nonce` validation to the OIDC login flows.
-- [ ] Replace the `"anon"` allow-all Casbin placeholder with default-deny RBAC enforced on the resolved repository (covering `/registries`, `/browse`, and virtual repos), add a DB migration to delete the persisted `"anon"` rule, and add explicit admin bootstrap config, proven with `TestReadOnlyUserCannotPublish`.
-- [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`) and implement Workload Identity Federation (`--wif-file`, `--wif-env`) for CI.
+- [ ] Replace the `"anon"` allow-all Casbin placeholder with default-deny RBAC enforced on the resolved repository (covering `/registries`, `/browse`, and virtual repos), add a DB migration to delete the persisted `"anon"` rule, and add explicit admin bootstrap config, proven with `TestReadOnlyUserCannotPublish`. Decide how virtual repo access applies to members: npm and PyPI metadata link downloads to the member repository, not the virtual one.
+- [ ] Wire token auth (keyring / `--token`) into CLI management commands (`valisgo-cli registry ...`) and implement Workload Identity Federation (`--wif-file`, `--wif-env`) for CI. Both flags are already exposed but do nothing.
+- [ ] Accept tokens as HTTP Basic passwords (with a `WWW-Authenticate` challenge) so `pip`, `npm`, and later Maven and Docker can authenticate in CI without the local proxy.
 - [ ] Add an append-only audit log recording who published, deleted, or modified repositories/artifacts.
 
-### 4. Management API & v0.1.0 Release
-- [ ] Complete CRUD endpoints and validation for registries, repositories, and virtual repo members.
+### 5. Management API & v0.1.0 Release
+- [ ] Complete CRUD endpoints for registries, repositories, and virtual repo members (members can only be created by the seed script today). Validate names, formats, types, and upstream URLs; reject unsupported combinations such as Generic `proxy` or nested virtual repos; and stop decoding requests straight into the database model, which lets clients set `ID`.
 - [ ] Add `valisgo-cli repository` subcommands (list, create, delete, attach/detach virtual members) and show virtual repository packages in `/browse`.
 - [ ] Trigger CI on `pull_request` in addition to `push`, and add `govulncheck`, Dependabot, and OpenSSF Scorecard.
 - [ ] Rename Go module from `valisgo` to `github.com/gvnn/valisgo` so `go install` works cleanly.
@@ -85,10 +103,10 @@ This is the core replacement for Xray and IQ Server, built directly into Valisgo
 
 ### Policy Engine & Proxy Firewall
 - [ ] Policy rules scoped globally, per registry, or per repository:
+  - Release-age cooldown (block or hide packages published less than N hours ago). Ship this first: it needs only upstream timestamps, not feeds, SBOMs, or workers.
   - Block known malicious packages.
   - Block by CVE severity, CVSS, KEV presence, or EPSS score.
   - Block or flag disallowed SPDX licenses.
-  - Release-age cooldown (block or hide packages published less than N hours ago).
 - [ ] Synchronous enforcement in proxy and virtual metadata/download paths.
 - [ ] Quarantine state for blocked artifacts and time-boxed waivers (VEX) with audit logs.
 - [ ] Automatic re-evaluation when advisory feeds update, plus webhook notifications.
@@ -105,7 +123,7 @@ Add the remaining major formats in order of demand:
 - [ ] **NuGet** — v3 service index, symbol packages.
 - [ ] **Cargo** — sparse index protocol.
 - [ ] **Linux OS repositories** — APT (Debian/Ubuntu), YUM/RPM, Alpine APK (pairs directly with OSV OS advisories).
-- [ ] **Additional formats** — RubyGems, Composer, Conan, CocoaPods, Swift.
+- [ ] **Additional formats** — classic Helm repositories, RubyGems, Composer, Conan, CocoaPods, Swift.
 
 ---
 
@@ -114,6 +132,6 @@ Add the remaining major formats in order of demand:
 Features needed to run Valisgo as a company-wide artifact hub:
 
 - [ ] **Build Info & Promotion** — record which artifacts a CI build produced and consumed; promote artifacts across repos (`dev` -> `staging` -> `release`) gated by passing security and license policies.
-- [ ] **Retention & Garbage Collection** — policies to prune old versions/snapshots and expire unused proxy cache entries, plus unreferenced blob GC.
+- [ ] **Retention & Garbage Collection** — policies to prune old versions/snapshots and expire unused proxy cache entries (basic blob GC lands in Phase 1).
 - [ ] **Web UI Upgrade** — searchable artifact browser, SBOM & dependency tree viewer, vulnerability/license dashboards, policy editor, and quarantine approval queue.
-- [ ] **Observability & Operations** — Prometheus metrics, OpenTelemetry tracing, stateless horizontal scaling (separate API and worker modes), and repository replication/federation.
+- [ ] **Observability & Operations** — Prometheus metrics, OpenTelemetry tracing, stateless horizontal scaling (separate API and worker modes, Casbin policy reload across replicas), and repository replication/federation.
