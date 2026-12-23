@@ -105,6 +105,7 @@ This is the core replacement for Xray and IQ Server, built directly into Valisgo
 ### Policy Engine & Proxy Firewall
 - [ ] Policy rules scoped globally, per registry, or per repository:
   - Release-age cooldown (block or hide packages published less than N hours ago). Ship this first: it needs only upstream timestamps, not feeds, SBOMs, or workers.
+  - Manual emergency blocklist by package, version/range, or PURL so admins can block a zero-day immediately before an advisory exists.
   - Block known malicious packages.
   - Block by CVE severity, CVSS, KEV presence, or EPSS score.
   - Block or flag disallowed SPDX licenses.
