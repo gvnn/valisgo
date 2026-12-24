@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"valisgo/internal/domain"
+	"valisgo/internal/proxy"
 	"valisgo/internal/registry"
 
 	"github.com/go-chi/chi/v5"
@@ -123,23 +124,23 @@ func (p *PyPIProtocol) handleSimplePackage(w http.ResponseWriter, req *http.Requ
 		allFiles, err = p.fetchLocalPackageFiles(req, reg, repo, normalized)
 	}
 
-	if err != nil {
-		slog.Error("Failed to fetch package files", "error", err, "package", pkgName, "repository", repo.Name)
-	}
-
-	if err != nil && errors.Is(err, errInvalidPackageName) {
+	if errors.Is(err, errInvalidPackageName) {
 		http.Error(w, "invalid package name", http.StatusBadRequest)
 		return
 	}
 
-	if err != nil && errors.Is(err, errPackageNotFound) {
+	if errors.Is(err, errPackageNotFound) {
 		http.Error(w, "package not found", http.StatusNotFound)
 		return
 	}
 
-	if err != nil && repo.Type == domain.RepositoryTypeProxy && errors.Is(err, errBadGateway) {
+	if errors.Is(err, errBadGateway) {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
+	}
+
+	if err != nil {
+		slog.Error("Failed to fetch package files", "error", err, "package", pkgName, "repository", repo.Name)
 	}
 
 	if registry.HandleInternalError(w, err) {
@@ -155,6 +156,10 @@ func (p *PyPIProtocol) handleSimplePackage(w http.ResponseWriter, req *http.Requ
 }
 
 func (p *PyPIProtocol) buildVirtualPackageFiles(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName, normalized string) ([]templateFile, error) {
+	if !isValidPackageName(pkgName) {
+		return nil, errInvalidPackageName
+	}
+
 	members, err := p.artifacts.MembersFor(repo, normalized)
 	if err != nil {
 		return nil, err
@@ -170,17 +175,16 @@ func (p *PyPIProtocol) buildVirtualPackageFiles(req *http.Request, reg *domain.R
 			tFiles, err = p.proxySimplePackage(req, reg, &member.MemberRepo, pkgName, normalized)
 		} else {
 			tFiles, err = p.fetchLocalPackageFiles(req, reg, &member.MemberRepo, normalized)
-			if err != nil && !errors.Is(err, errPackageNotFound) {
-				// Leaving out a local member could expose public versions.
-				return nil, err
-			}
 		}
 
-		if err == nil {
-			allFiles = append(allFiles, tFiles...)
-		} else {
-			slog.Warn("Failed to fetch files from virtual member", "member", member.MemberRepo.Name, "package", pkgName, "error", err)
+		if errors.Is(err, errPackageNotFound) {
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+
+		allFiles = append(allFiles, tFiles...)
 	}
 
 	allFiles = deduplicateFiles(allFiles)
@@ -273,6 +277,9 @@ func (p *PyPIProtocol) fetchUpstreamSimplePackage(ctx context.Context, repo *dom
 
 	content, err := p.cacheService.FetchMetadata(ctx, cacheKey, upstreamURL, headers)
 	if err != nil {
+		if proxy.IsUpstreamNotFound(err) {
+			return nil, "", errPackageNotFound
+		}
 		slog.Error("Failed to fetch upstream metadata", "error", err, "upstreamURL", upstreamURL)
 		return nil, "", errBadGateway
 	}
@@ -280,7 +287,7 @@ func (p *PyPIProtocol) fetchUpstreamSimplePackage(ctx context.Context, repo *dom
 	var upstreamResp SimplePackageResponse
 	if err := json.Unmarshal(content, &upstreamResp); err != nil {
 		slog.Error("Failed to unmarshal upstream JSON", "error", err, "upstreamURL", upstreamURL)
-		return nil, "", fmt.Errorf("bad upstream response")
+		return nil, "", errBadGateway
 	}
 
 	return &upstreamResp, upstreamURL, nil
