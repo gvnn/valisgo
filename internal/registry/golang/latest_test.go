@@ -121,9 +121,7 @@ func TestLatestProxy(t *testing.T) {
 		}
 
 		// Cache entry was populated.
-		if got := env.Blob(t, "metadata/11/golang/example.com/untagged/latest"); got != untaggedJSON {
-			t.Fatalf("cached metadata = %q, want %q", got, untaggedJSON)
-		}
+		env.ExpectBlob(t, "metadata/11/golang/example.com/untagged/latest", untaggedJSON)
 
 		// Second request is served from cache.
 		rec2 := env.Get(repo, "/example.com/untagged/@latest")

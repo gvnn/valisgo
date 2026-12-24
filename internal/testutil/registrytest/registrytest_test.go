@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"testing"
@@ -70,6 +71,36 @@ func TestResponseChecks(t *testing.T) {
 				t.Errorf("got failure %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDecodeJSON(t *testing.T) {
+	env := New(t, domain.FormatFile)
+	env.Router = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(r.URL.Query().Get("body")))
+	})
+
+	if got := DecodeJSON[map[string]int](t, env.Get(Local(), "/?body={%22a%22:1}")); got["a"] != 1 {
+		t.Errorf("got %v, want a = 1", got)
+	}
+	for _, body := range []string{"not-json", `["wrong-type"]`, ""} {
+		rec := env.Get(Local(), "/?body="+url.QueryEscape(body))
+		got := failures(func(t testing.TB) { DecodeJSON[map[string]int](t, rec) })
+		if want := rec.String() + ", want valid JSON: "; !strings.HasPrefix(got, want) {
+			t.Errorf("body %q: got failure %q, want prefix %q", body, got, want)
+		}
+	}
+}
+
+// http.NewRequest leaves RequestURI empty, unlike httptest.NewRequest.
+func TestResponseNamesClientRequest(t *testing.T) {
+	req, err := http.NewRequest(http.MethodPut, "http://example.com/a%2fb?q=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `PUT /a%2fb?q=1 (local repository): got 418 "body"`
+	if got := newEchoEnv(t).Do(Local(), req).String(); got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

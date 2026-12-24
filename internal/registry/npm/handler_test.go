@@ -1,7 +1,6 @@
 package npm_test
 
 import (
-	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -23,14 +22,7 @@ func TestProxyMetadata(t *testing.T) {
 	env.Repo.Type = domain.RepositoryTypeProxy
 	env.Repo.UpstreamURL = upstream.URL
 
-	rec := env.Get(env.Repo, "/is-odd")
-	rec.ExpectStatus(t, http.StatusOK)
-
-	var meta map[string]interface{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
-		t.Fatalf("failed to decode json: %v", err)
-	}
-
+	meta := registrytest.DecodeJSON[map[string]any](t, env.Get(env.Repo, "/is-odd"))
 	versions := meta["versions"].(map[string]interface{})
 	v010 := versions["0.1.0"].(map[string]interface{})
 	dist := v010["dist"].(map[string]interface{})
