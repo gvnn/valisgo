@@ -156,3 +156,32 @@ func TestHandleCallbackSanitizesReturnToCookie(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleCallbackSetsSecureOnAllCookiesOverHTTPS(t *testing.T) {
+	api, cleanup := newTestAuthAPI(t)
+	defer cleanup()
+	router := api.MountRoutes()
+
+	req := httptest.NewRequest(http.MethodGet, "/callback?state=test-state&code=test-code", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.AddCookie(&http.Cookie{Name: "oauth_state", Value: "test-state"})
+	req.AddCookie(&http.Cookie{Name: "oauth_return_to", Value: "/browse"})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("expected 302, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	for _, name := range []string{"access_token", "oauth_state", "oauth_return_to"} {
+		c := findCookie(rec.Result().Cookies(), name)
+		if c == nil {
+			t.Fatalf("missing cookie %q", name)
+		}
+		if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
+			t.Errorf("cookie %q: Secure=%v HttpOnly=%v SameSite=%v, want Secure=true HttpOnly=true SameSite=Lax",
+				name, c.Secure, c.HttpOnly, c.SameSite)
+		}
+	}
+}
