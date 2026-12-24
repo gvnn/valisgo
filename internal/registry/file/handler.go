@@ -106,14 +106,13 @@ func isCleanPath(p string) bool {
 func (p *FileProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	repo := domain.RepositoryFromContext(req.Context())
 
-	filePath := chi.URLParam(req, "*")
-	if filePath == "" {
-		http.Error(w, "bad request: empty path", http.StatusBadRequest)
+	if registry.RejectNonLocalUpload(w, repo) {
 		return
 	}
 
-	if repo.Type == domain.RepositoryTypeVirtual {
-		http.Error(w, "cannot upload to virtual repository", http.StatusBadRequest)
+	filePath := chi.URLParam(req, "*")
+	if filePath == "" {
+		http.Error(w, "bad request: empty path", http.StatusBadRequest)
 		return
 	}
 

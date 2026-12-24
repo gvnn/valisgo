@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -183,4 +184,38 @@ func TestHandleUploadReturnsErrorsOnNoOpAndFailures(t *testing.T) {
 		rec := env.Do(repo, publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content"))
 		registrytest.ExpectStatus(t, rec, http.StatusInternalServerError)
 	})
+}
+
+func TestHandleUploadRejectsNonLocalRepositories(t *testing.T) {
+	// Confirm the publish request itself is valid on a local repository.
+	env := newEnv(t)
+	registrytest.ExpectStatus(t, env.Do(registrytest.Local(), publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content")), http.StatusCreated)
+
+	repos := []*domain.Repository{
+		registrytest.Proxy("http://upstream.example"),
+		registrytest.Virtual(registrytest.Local()),
+		{ID: 13, Name: "other", Type: "hosted"},
+	}
+
+	for _, repo := range repos {
+		t.Run(string(repo.Type), func(t *testing.T) {
+			env := newEnv(t)
+			rec := env.Do(repo, publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content"))
+			registrytest.ExpectStatus(t, rec, http.StatusBadRequest)
+			wantMsg := fmt.Sprintf("cannot upload to %s repository", repo.Type)
+			if got := strings.TrimSpace(rec.Body.String()); got != wantMsg {
+				t.Fatalf("body = %q, want %q", got, wantMsg)
+			}
+			if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("pkg", repo.ID); pkg != nil {
+				t.Fatalf("expected no package record, got %+v", pkg)
+			}
+			if files := env.Files.All(); len(files) != 0 {
+				t.Fatalf("expected no file records, got %+v", files)
+			}
+			if rc, err := env.Storage.Get(context.Background(), fmt.Sprintf("%d/pkg/-/pkg-1.0.0.tgz", repo.ID)); err == nil {
+				rc.Close()
+				t.Fatal("expected no blob to be stored")
+			}
+		})
+	}
 }
