@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -135,6 +137,61 @@ func (a *Authenticator) GetTokenSource(ctx context.Context, refreshToken string)
 		RefreshToken: refreshToken,
 	}
 	return a.OAuth2Config().TokenSource(ctx, token)
+}
+
+const defaultPersistRetryInterval = 30 * time.Second
+
+// PersistRefreshTokens wraps base so that whenever a refreshed token carries a
+// new refresh token, save is called with the previously persisted token and the
+// new one. Callers can compare previous against stored state to avoid
+// overwriting a logout or newer login.
+func PersistRefreshTokens(base oauth2.TokenSource, initialRefreshToken string, save func(previous, next string) error) oauth2.TokenSource {
+	return &persistingTokenSource{
+		base:          base,
+		lastToken:     initialRefreshToken,
+		save:          save,
+		retryInterval: defaultPersistRetryInterval,
+		now:           time.Now,
+	}
+}
+
+type persistingTokenSource struct {
+	mu            sync.Mutex
+	base          oauth2.TokenSource
+	lastToken     string
+	save          func(previous, next string) error
+	retryInterval time.Duration
+	retryAfter    time.Time
+	now           func() time.Time
+}
+
+func (s *persistingTokenSource) Token() (*oauth2.Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tok, err := s.base.Token()
+	if err != nil {
+		return nil, err
+	}
+
+	if tok.RefreshToken == "" || tok.RefreshToken == s.lastToken {
+		return tok, nil
+	}
+
+	now := s.now()
+	if !s.retryAfter.IsZero() && now.Before(s.retryAfter) {
+		return tok, nil
+	}
+
+	if err := s.save(s.lastToken, tok.RefreshToken); err != nil {
+		slog.Warn("Failed to persist rotated refresh token", "error", err)
+		s.retryAfter = now.Add(s.retryInterval)
+		return tok, nil
+	}
+
+	s.lastToken = tok.RefreshToken
+	s.retryAfter = time.Time{}
+	return tok, nil
 }
 
 // OIDCMiddleware creates a middleware that verifies Bearer tokens or cookies
