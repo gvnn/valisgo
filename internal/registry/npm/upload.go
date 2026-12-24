@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 
+	"valisgo/internal/artifact"
 	"valisgo/internal/domain"
 	"valisgo/internal/registry"
 )
@@ -36,9 +38,20 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 
 	pkgName := payload.Name
 
+	decoded := make(map[string][]byte, len(payload.Attachments))
+	for filename, attachment := range payload.Attachments {
+		data, err := base64.StdEncoding.DecodeString(attachment.Data)
+		if err != nil {
+			slog.Warn("Failed to decode attachment data", "filename", filename, "error", err)
+			http.Error(w, `{"error": "invalid attachment data"}`, http.StatusBadRequest)
+			return
+		}
+		decoded[filename] = data
+	}
+
 	// Check every attachment before storing any, so that a conflict rejects the
 	// whole publish.
-	for filename := range payload.Attachments {
+	for filename := range decoded {
 		existing, err := p.findFile(repo.ID, pkgName, filename)
 		if registry.HandleInternalError(w, err) {
 			return
@@ -51,20 +64,25 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	}
 
 	pkg, err := p.artifacts.EnsurePackage(repo.ID, pkgName, pkgName)
+	if err != nil {
+		slog.Error("Failed to get or create package", "package", pkgName, "repository", repo.Name, "error", err)
+	}
 	if registry.HandleInternalError(w, err) {
 		return
 	}
 
-	for filename, attachment := range payload.Attachments {
-		data, err := base64.StdEncoding.DecodeString(attachment.Data)
-		if err != nil {
-			slog.Warn("Failed to decode attachment data", "filename", filename)
-			continue
+	for filename, data := range decoded {
+		err := p.artifacts.Publish(req.Context(), newFile(repo.ID, pkg.ID, pkgName, filename), bytes.NewReader(data))
+		if errors.Is(err, artifact.ErrExists) {
+			slog.Warn("File already exists", "filename", filename, "repository", repo.Name)
+			http.Error(w, `{"error": "file already exists"}`, http.StatusConflict)
+			return
 		}
-
-		if err := p.artifacts.Publish(req.Context(), newFile(repo.ID, pkg.ID, pkgName, filename), bytes.NewReader(data)); err != nil {
+		if err != nil {
 			slog.Error("Failed to publish file", "filename", filename, "error", err)
-			continue
+		}
+		if registry.HandleInternalError(w, err) {
+			return
 		}
 	}
 
