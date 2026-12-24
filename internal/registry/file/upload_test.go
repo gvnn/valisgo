@@ -1,8 +1,6 @@
 package file
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,10 +15,6 @@ func newEnv(t *testing.T) *registrytest.Env {
 	env := registrytest.New(t, domain.FormatFile)
 	env.Router = NewFileProtocol(env.Packages, env.Files, env.Storage).MountRoutes()
 	return env
-}
-
-func putRequest(path, content string) *http.Request {
-	return httptest.NewRequest(http.MethodPut, path, strings.NewReader(content))
 }
 
 func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
@@ -44,13 +38,11 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env, local := newEnv(t), registrytest.Local()
 
-			registrytest.ExpectStatus(t, env.Do(local, putRequest("/dir/app.bin", "original")), http.StatusCreated)
-			if rec := env.Do(local, putRequest(tc.path, "second")); rec.Code != tc.want {
-				t.Errorf("expected %d, got %d: %s", tc.want, rec.Code, rec.Body.String())
+			env.Put(local, "/dir/app.bin", "original").ExpectStatus(t, http.StatusCreated)
+			if rec := env.Put(local, tc.path, "second"); rec.Code != tc.want {
+				t.Errorf("%s, want %d", rec, tc.want)
 			}
-			if got := env.Blob(t, "10/dir/app.bin"); got != "original" {
-				t.Errorf("published blob was overwritten: got %q", got)
-			}
+			env.ExpectBlob(t, "10/dir/app.bin", "original")
 		})
 	}
 }
@@ -58,50 +50,18 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 func TestHandleUploadKeepsBlobWhenMetadataInsertFails(t *testing.T) {
 	env, local := newEnv(t), registrytest.Local()
 
-	registrytest.ExpectStatus(t, env.Do(local, putRequest("/app.bin", "content")), http.StatusCreated)
+	env.Put(local, "/app.bin", "content").ExpectStatus(t, http.StatusCreated)
 	env.Files.HideExisting = true
-	registrytest.ExpectStatus(t, env.Do(local, putRequest("/app.bin", "content")), http.StatusInternalServerError)
-	if got := env.Blob(t, "10/app.bin"); got != "content" {
-		t.Errorf("unexpected blob content %q", got)
-	}
+	env.Put(local, "/app.bin", "content").ExpectStatus(t, http.StatusInternalServerError)
+	env.ExpectBlob(t, "10/app.bin", "content")
 }
 
 func TestHandleUploadRejectsNonLocalRepositories(t *testing.T) {
-	// Confirm both PUT and POST uploads are valid on a local repository.
 	for _, method := range []string{http.MethodPut, http.MethodPost} {
-		env := newEnv(t)
-		req := httptest.NewRequest(method, "/dir/app.bin", strings.NewReader("content"))
-		registrytest.ExpectStatus(t, env.Do(registrytest.Local(), req), http.StatusCreated)
-	}
-
-	repos := []*domain.Repository{
-		registrytest.Proxy("http://upstream.example"),
-		registrytest.Virtual(registrytest.Local()),
-		{ID: 13, Name: "other", Type: "hosted"},
-	}
-
-	for _, repo := range repos {
-		for _, method := range []string{http.MethodPut, http.MethodPost} {
-			t.Run(string(repo.Type)+"/"+method, func(t *testing.T) {
-				env := newEnv(t)
-				req := httptest.NewRequest(method, "/dir/app.bin", strings.NewReader("content"))
-				rec := env.Do(repo, req)
-				registrytest.ExpectStatus(t, rec, http.StatusBadRequest)
-				wantMsg := fmt.Sprintf("cannot upload to %s repository", repo.Type)
-				if got := strings.TrimSpace(rec.Body.String()); got != wantMsg {
-					t.Fatalf("body = %q, want %q", got, wantMsg)
-				}
-				if pkg, _ := env.Packages.GetByNormalizedNameAndRepository(rootPackage, repo.ID); pkg != nil {
-					t.Fatalf("expected no package record, got %+v", pkg)
-				}
-				if files := env.Files.All(); len(files) != 0 {
-					t.Fatalf("expected no file records, got %+v", files)
-				}
-				if rc, err := env.Storage.Get(context.Background(), fmt.Sprintf("%d/dir/app.bin", repo.ID)); err == nil {
-					rc.Close()
-					t.Fatal("expected no blob to be stored")
-				}
+		t.Run(method, func(t *testing.T) {
+			registrytest.CheckRejectsNonLocalUploads(t, newEnv, http.StatusCreated, func() *http.Request {
+				return httptest.NewRequest(method, "/dir/app.bin", strings.NewReader("content"))
 			})
-		}
+		})
 	}
 }

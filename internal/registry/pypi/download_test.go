@@ -44,7 +44,7 @@ func TestProxyDownloadResolvesFromUpstreamMetadataAndIgnoresQueryUpstream(t *tes
 	req := httptest.NewRequest(http.MethodGet, "/simple/is_odd/", nil)
 	req.Header.Set("Accept", "application/vnd.pypi.simple.v1+json")
 	meta := env.Do(repo, req)
-	registrytest.ExpectStatus(t, meta, http.StatusOK)
+	meta.ExpectStatus(t, http.StatusOK)
 	if strings.Contains(meta.Body.String(), "upstream=") {
 		t.Fatalf("metadata response should not expose upstream query param: %s", meta.Body.String())
 	}
@@ -54,7 +54,7 @@ func TestProxyDownloadResolvesFromUpstreamMetadataAndIgnoresQueryUpstream(t *tes
 	if got := evil.TakeRequests(); len(got) != 0 {
 		t.Fatalf("SSRF: evil host was contacted: %v", got)
 	}
-	registrytest.ExpectResponse(t, rec, http.StatusOK, "wheel-bytes")
+	rec.ExpectResponse(t, http.StatusOK, "wheel-bytes")
 }
 
 func TestProxyDownloadRejectsInvalidPkgAndUnknownFilename(t *testing.T) {
@@ -71,7 +71,7 @@ func TestProxyDownloadRejectsInvalidPkgAndUnknownFilename(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			registrytest.ExpectStatus(t, env.Get(repo, tc.path), tc.want)
+			env.Get(repo, tc.path).ExpectStatus(t, tc.want)
 		})
 	}
 }
@@ -91,10 +91,10 @@ func TestProxyDownloadReturnsErrorStatusOnUpstreamFailure(t *testing.T) {
 	env, repo := newEnv(t), registrytest.Proxy(index.URL)
 
 	t.Run("upstream 404 returns 404", func(t *testing.T) {
-		registrytest.ExpectStatus(t, env.Get(repo, "/packages/missing.whl?pkg=is-odd"), http.StatusNotFound)
+		env.Get(repo, "/packages/missing.whl?pkg=is-odd").ExpectStatus(t, http.StatusNotFound)
 	})
 
 	t.Run("upstream 500 returns 502", func(t *testing.T) {
-		registrytest.ExpectStatus(t, env.Get(repo, "/packages/broken.whl?pkg=is-odd"), http.StatusBadGateway)
+		env.Get(repo, "/packages/broken.whl?pkg=is-odd").ExpectStatus(t, http.StatusBadGateway)
 	})
 }

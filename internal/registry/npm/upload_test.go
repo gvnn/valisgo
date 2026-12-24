@@ -2,19 +2,14 @@ package npm
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"valisgo/internal/domain"
-	"valisgo/internal/storage"
 	"valisgo/internal/testutil/registrytest"
 )
 
@@ -48,7 +43,7 @@ func publishRequest(t *testing.T, urlPath, pkgName, version, filename, content s
 func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 	const victimFile = "victim-1.0.0.tgz"
 	env, repo := newEnv(t), registrytest.Local()
-	registrytest.ExpectStatus(t, env.Do(repo, publishRequest(t, "/victim", "victim", "1.0.0", victimFile, "original")), http.StatusCreated)
+	env.Do(repo, publishRequest(t, "/victim", "victim", "1.0.0", victimFile, "original")).ExpectStatus(t, http.StatusCreated)
 
 	tests := []struct {
 		name, pkgName string
@@ -60,10 +55,8 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := env.Do(repo, publishRequest(t, "/"+tc.pkgName, tc.pkgName, "1.0.0", victimFile, "tampered"))
-			registrytest.ExpectStatus(t, rec, tc.want)
-			if got := env.Blob(t, "10/victim/-/"+victimFile); got != "original" {
-				t.Fatalf("published blob was overwritten: got %q", got)
-			}
+			rec.ExpectStatus(t, tc.want)
+			env.ExpectBlob(t, "10/victim/-/"+victimFile, "original")
 		})
 	}
 }
@@ -76,10 +69,10 @@ func TestPackagesSharingFilenameDoNotCollide(t *testing.T) {
 	const filename = "foo-1.0.0-2.0.0.tgz"
 	versions := map[string]string{"foo": "1.0.0-2.0.0", "foo-1.0.0": "2.0.0"}
 	for name, version := range versions {
-		registrytest.ExpectStatus(t, env.Do(repo, publishRequest(t, "/"+name, name, version, filename, name)), http.StatusCreated)
+		env.Do(repo, publishRequest(t, "/"+name, name, version, filename, name)).ExpectStatus(t, http.StatusCreated)
 	}
 	for name := range versions {
-		registrytest.ExpectResponse(t, env.Get(repo, "/"+name+"/-/"+filename), http.StatusOK, name)
+		env.Get(repo, "/"+name+"/-/"+filename).ExpectResponse(t, http.StatusOK, name)
 	}
 }
 
@@ -105,25 +98,11 @@ func TestHandleUploadValidatesTargetOnFileStorage(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			env, repo := newEnv(t), registrytest.Local()
-			registrytest.ExpectStatus(t, env.Do(repo, publishRequest(t, "/victim", "victim", "1.0.0", victimFile, "original")), http.StatusCreated)
-			registrytest.ExpectStatus(t, env.Do(repo, publishRequest(t, tc.urlPath, tc.pkgName, tc.version, tc.filename, "second")), tc.want)
-			if got := env.Blob(t, "10/victim/-/"+victimFile); got != "original" {
-				t.Fatalf("published blob was overwritten: got %q", got)
-			}
+			env.Do(repo, publishRequest(t, "/victim", "victim", "1.0.0", victimFile, "original")).ExpectStatus(t, http.StatusCreated)
+			env.Do(repo, publishRequest(t, tc.urlPath, tc.pkgName, tc.version, tc.filename, "second")).ExpectStatus(t, tc.want)
+			env.ExpectBlob(t, "10/victim/-/"+victimFile, "original")
 		})
 	}
-}
-
-type failingStorage struct {
-	storage.Storage
-	putErr error
-}
-
-func (s failingStorage) Put(ctx context.Context, key string, data io.Reader) error {
-	if s.putErr != nil {
-		return s.putErr
-	}
-	return s.Storage.Put(ctx, key, data)
 }
 
 func TestHandleUploadReturnsErrorsOnNoOpAndFailures(t *testing.T) {
@@ -133,11 +112,8 @@ func TestHandleUploadReturnsErrorsOnNoOpAndFailures(t *testing.T) {
 			`{"name":"pkg","versions":{"1.0.0":{}},"_attachments":{}}`,
 		} {
 			env, repo := newEnv(t), registrytest.Local()
-			req := httptest.NewRequest(http.MethodPut, "/pkg", strings.NewReader(body))
-			registrytest.ExpectStatus(t, env.Do(repo, req), http.StatusBadRequest)
-			if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("pkg", repo.ID); pkg != nil {
-				t.Fatalf("expected no package record to be created, got %+v", pkg)
-			}
+			env.Put(repo, "/pkg", body).ExpectStatus(t, http.StatusBadRequest)
+			env.ExpectNothingStored(t)
 		}
 	})
 
@@ -158,20 +134,16 @@ func TestHandleUploadReturnsErrorsOnNoOpAndFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodPut, "/pkg", bytes.NewReader(body))
-		registrytest.ExpectStatus(t, env.Do(repo, req), http.StatusBadRequest)
-		if got := env.Files.All(); len(got) != 0 {
-			t.Fatalf("expected no files to be stored, got %+v", got)
-		}
+		env.Put(repo, "/pkg", string(body)).ExpectStatus(t, http.StatusBadRequest)
+		env.ExpectNothingStored(t)
 	})
 
 	t.Run("storage failure returns 500", func(t *testing.T) {
-		env, repo := registrytest.New(t, domain.FormatNPM), registrytest.Local()
-		st := failingStorage{Storage: env.Storage, putErr: errors.New("disk full")}
-		env.Router = NewNPMProtocol(env.Packages, env.Files, st, env.Cache).MountRoutes()
+		env, repo := newEnv(t), registrytest.Local()
+		env.Storage.PutErr = errors.New("disk full")
 
 		rec := env.Do(repo, publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content"))
-		registrytest.ExpectStatus(t, rec, http.StatusInternalServerError)
+		rec.ExpectStatus(t, http.StatusInternalServerError)
 		if got := env.Files.All(); len(got) != 0 {
 			t.Fatalf("expected no file record on storage error, got %+v", got)
 		}
@@ -182,40 +154,12 @@ func TestHandleUploadReturnsErrorsOnNoOpAndFailures(t *testing.T) {
 		env.Files.CreateErr = errors.New("database unavailable")
 
 		rec := env.Do(repo, publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content"))
-		registrytest.ExpectStatus(t, rec, http.StatusInternalServerError)
+		rec.ExpectStatus(t, http.StatusInternalServerError)
 	})
 }
 
 func TestHandleUploadRejectsNonLocalRepositories(t *testing.T) {
-	// Confirm the publish request itself is valid on a local repository.
-	env := newEnv(t)
-	registrytest.ExpectStatus(t, env.Do(registrytest.Local(), publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content")), http.StatusCreated)
-
-	repos := []*domain.Repository{
-		registrytest.Proxy("http://upstream.example"),
-		registrytest.Virtual(registrytest.Local()),
-		{ID: 13, Name: "other", Type: "hosted"},
-	}
-
-	for _, repo := range repos {
-		t.Run(string(repo.Type), func(t *testing.T) {
-			env := newEnv(t)
-			rec := env.Do(repo, publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content"))
-			registrytest.ExpectStatus(t, rec, http.StatusBadRequest)
-			wantMsg := fmt.Sprintf("cannot upload to %s repository", repo.Type)
-			if got := strings.TrimSpace(rec.Body.String()); got != wantMsg {
-				t.Fatalf("body = %q, want %q", got, wantMsg)
-			}
-			if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("pkg", repo.ID); pkg != nil {
-				t.Fatalf("expected no package record, got %+v", pkg)
-			}
-			if files := env.Files.All(); len(files) != 0 {
-				t.Fatalf("expected no file records, got %+v", files)
-			}
-			if rc, err := env.Storage.Get(context.Background(), fmt.Sprintf("%d/pkg/-/pkg-1.0.0.tgz", repo.ID)); err == nil {
-				rc.Close()
-				t.Fatal("expected no blob to be stored")
-			}
-		})
-	}
+	registrytest.CheckRejectsNonLocalUploads(t, newEnv, http.StatusCreated, func() *http.Request {
+		return publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content")
+	})
 }

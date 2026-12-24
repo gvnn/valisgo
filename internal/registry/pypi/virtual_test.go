@@ -1,7 +1,6 @@
 package pypi
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -42,14 +41,7 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/simple/"+name+"/", nil)
 		req.Header.Set("Accept", "application/vnd.pypi.simple.v1+json")
-		rec := env.Do(virtual, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("page for %s: expected 200, got %d: %s", name, rec.Code, rec.Body.String())
-		}
-		var page SimplePackageResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
-			t.Fatal(err)
-		}
+		page := registrytest.DecodeJSON[SimplePackageResponse](t, env.Do(virtual, req))
 		var names []string
 		for _, f := range page.Files {
 			names = append(names, f.Filename)
@@ -59,9 +51,9 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 
 	// Public files that were cached before the private package was published.
 	for _, f := range []string{publicWheel, publicSdist} {
-		registrytest.ExpectStatus(t, env.Get(proxied, "/packages/"+f+"?pkg=acme-lib"), http.StatusOK)
+		env.Get(proxied, "/packages/"+f+"?pkg=acme-lib").ExpectStatus(t, http.StatusOK)
 	}
-	registrytest.ExpectStatus(t, env.Do(local, uploadRequest(t, "Acme.Lib", "1.0.0", privateWheel, "private")), http.StatusOK)
+	env.Do(local, uploadRequest(t, "Acme.Lib", "1.0.0", privateWheel, "private")).ExpectStatus(t, http.StatusOK)
 
 	for _, name := range []string{"acme-lib", "Acme.Lib", "acme_lib"} {
 		t.Run("private page as "+name, func(t *testing.T) {

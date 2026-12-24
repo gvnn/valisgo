@@ -1,11 +1,8 @@
 package pypi
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 
 	"valisgo/internal/domain"
@@ -44,13 +41,11 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 		t.Run(tc.label, func(t *testing.T) {
 			env, local := newEnv(t), registrytest.Local()
 
-			registrytest.ExpectStatus(t, env.Do(local, uploadRequest(t, tc.first, tc.firstVersion, tc.published, "original")), http.StatusOK)
+			env.Do(local, uploadRequest(t, tc.first, tc.firstVersion, tc.published, "original")).ExpectStatus(t, http.StatusOK)
 			if rec := env.Do(local, uploadRequest(t, tc.name, tc.version, tc.filename, "second")); rec.Code != tc.want {
-				t.Errorf("expected %d, got %d: %s", tc.want, rec.Code, rec.Body.String())
+				t.Errorf("%s, want %d", rec, tc.want)
 			}
-			if got := env.Blob(t, "10/"+tc.published); got != "original" {
-				t.Errorf("published blob was overwritten: got %q", got)
-			}
+			env.ExpectBlob(t, "10/"+tc.published, "original")
 		})
 	}
 }
@@ -58,12 +53,10 @@ func TestHandleUploadPreventsOverwritingPublishedFiles(t *testing.T) {
 func TestHandleUploadKeepsBlobWhenMetadataInsertFails(t *testing.T) {
 	env, local := newEnv(t), registrytest.Local()
 
-	registrytest.ExpectStatus(t, env.Do(local, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")), http.StatusOK)
+	env.Do(local, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")).ExpectStatus(t, http.StatusOK)
 	env.Files.HideExisting = true
-	registrytest.ExpectStatus(t, env.Do(local, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")), http.StatusInternalServerError)
-	if got := env.Blob(t, "10/victim-1.0.tar.gz"); got != "content" {
-		t.Errorf("unexpected blob content %q", got)
-	}
+	env.Do(local, uploadRequest(t, "victim", "1.0", "victim-1.0.tar.gz", "content")).ExpectStatus(t, http.StatusInternalServerError)
+	env.ExpectBlob(t, "10/victim-1.0.tar.gz", "content")
 }
 
 func TestValidateFilename(t *testing.T) {
@@ -108,35 +101,7 @@ func TestValidateFilename(t *testing.T) {
 }
 
 func TestHandleUploadRejectsNonLocalRepositories(t *testing.T) {
-	// Confirm the upload request itself is valid on a local repository.
-	env := newEnv(t)
-	registrytest.ExpectStatus(t, env.Do(registrytest.Local(), uploadRequest(t, "pkg", "1.0.0", "pkg-1.0.0.tar.gz", "content")), http.StatusOK)
-
-	repos := []*domain.Repository{
-		registrytest.Proxy("http://upstream.example"),
-		registrytest.Virtual(registrytest.Local()),
-		{ID: 13, Name: "other", Type: "hosted"},
-	}
-
-	for _, repo := range repos {
-		t.Run(string(repo.Type), func(t *testing.T) {
-			env := newEnv(t)
-			rec := env.Do(repo, uploadRequest(t, "pkg", "1.0.0", "pkg-1.0.0.tar.gz", "content"))
-			registrytest.ExpectStatus(t, rec, http.StatusBadRequest)
-			wantMsg := fmt.Sprintf("cannot upload to %s repository", repo.Type)
-			if got := strings.TrimSpace(rec.Body.String()); got != wantMsg {
-				t.Fatalf("body = %q, want %q", got, wantMsg)
-			}
-			if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("pkg", repo.ID); pkg != nil {
-				t.Fatalf("expected no package record, got %+v", pkg)
-			}
-			if files := env.Files.All(); len(files) != 0 {
-				t.Fatalf("expected no file records, got %+v", files)
-			}
-			if rc, err := env.Storage.Get(context.Background(), fmt.Sprintf("%d/pkg-1.0.0.tar.gz", repo.ID)); err == nil {
-				rc.Close()
-				t.Fatal("expected no blob to be stored")
-			}
-		})
-	}
+	registrytest.CheckRejectsNonLocalUploads(t, newEnv, http.StatusOK, func() *http.Request {
+		return uploadRequest(t, "pkg", "1.0.0", "pkg-1.0.0.tar.gz", "content")
+	})
 }

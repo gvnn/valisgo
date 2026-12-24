@@ -1,15 +1,27 @@
 // Package registrytest sets up registry protocols for tests, without a
 // database. It must not import the protocol packages, so that their own tests
 // can use it.
+//
+// A test sends requests to a repository and checks the responses:
+//
+//	env, local := newEnv(t), registrytest.Local()
+//	env.Put(local, "/app.bin", "content").ExpectStatus(t, http.StatusCreated)
+//	env.Get(local, "/app.bin").ExpectResponse(t, http.StatusOK, "content")
+//	env.ExpectBlob(t, "10/app.bin", "content")
+//
+// To make a dependency fail, set the error it should return, such as
+// env.Storage.PutErr or env.Files.CreateErr.
 package registrytest
 
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"valisgo/internal/domain"
@@ -34,16 +46,27 @@ type Client struct {
 	Registry *domain.Registry
 }
 
-func (c *Client) Do(repo *domain.Repository, req *http.Request) *httptest.ResponseRecorder {
+func (c *Client) Do(repo *domain.Repository, req *http.Request) *Response {
 	ctx := context.WithValue(req.Context(), domain.RegistryCtxKey, c.Registry)
 	ctx = context.WithValue(ctx, domain.RepoCtxKey, repo)
 	rec := httptest.NewRecorder()
 	c.Router.ServeHTTP(rec, req.WithContext(ctx))
-	return rec
+	uri := req.RequestURI
+	if uri == "" { // only httptest.NewRequest sets it
+		uri = req.URL.RequestURI()
+	}
+	return &Response{
+		ResponseRecorder: rec,
+		request:          fmt.Sprintf("%s %s (%s repository)", req.Method, uri, repo.Type),
+	}
 }
 
-func (c *Client) Get(repo *domain.Repository, path string) *httptest.ResponseRecorder {
+func (c *Client) Get(repo *domain.Repository, path string) *Response {
 	return c.Do(repo, httptest.NewRequest(http.MethodGet, path, nil))
+}
+
+func (c *Client) Put(repo *domain.Repository, path, body string) *Response {
+	return c.Do(repo, httptest.NewRequest(http.MethodPut, path, strings.NewReader(body)))
 }
 
 // Env holds the dependencies of a protocol. The caller sets Router:
@@ -55,7 +78,7 @@ type Env struct {
 	Client
 	Packages *PackageStore
 	Files    *FileStore
-	Storage  storage.Storage
+	Storage  *Storage
 	Cache    *proxy.CacheService
 }
 
@@ -69,7 +92,7 @@ func New(t *testing.T, format domain.RegistryFormat) *Env {
 	}
 	t.Cleanup(func() { bucket.Close() })
 
-	st := storage.NewBlobStorage(bucket)
+	st := &Storage{Storage: storage.NewBlobStorage(bucket), bucket: bucket}
 	packages := &PackageStore{}
 	return &Env{
 		Client:   Client{Registry: &domain.Registry{ID: 1, Name: "test-" + string(format), Format: format}},
@@ -81,7 +104,7 @@ func New(t *testing.T, format domain.RegistryFormat) *Env {
 }
 
 // Blob returns the content stored under key.
-func (e *Env) Blob(t *testing.T, key string) string {
+func (e *Env) Blob(t testing.TB, key string) string {
 	t.Helper()
 	rc, err := e.Storage.Get(context.Background(), key)
 	if err != nil {
@@ -93,6 +116,29 @@ func (e *Env) Blob(t *testing.T, key string) string {
 		t.Fatalf("failed to read blob %q: %v", key, err)
 	}
 	return string(got)
+}
+
+// ExpectBlob stops the test unless content is stored under key.
+func (e *Env) ExpectBlob(t testing.TB, key, content string) {
+	t.Helper()
+	if got := e.Blob(t, key); got != content {
+		t.Fatalf("blob %q: got %q, want %q", key, got, content)
+	}
+}
+
+// ExpectNothingStored checks that there are no packages, file records or blobs,
+// including cached metadata.
+func (e *Env) ExpectNothingStored(t testing.TB) {
+	t.Helper()
+	for _, p := range e.Packages.All() {
+		t.Errorf("unexpected package record: %+v", *p)
+	}
+	for _, f := range e.Files.All() {
+		t.Errorf("unexpected file record: %+v", *f)
+	}
+	for _, key := range e.Storage.keys(t) {
+		t.Errorf("unexpected blob: %q", key)
+	}
 }
 
 func Local() *domain.Repository {
@@ -110,22 +156,6 @@ func Virtual(members ...*domain.Repository) *domain.Repository {
 		repo.VirtualMembers = append(repo.VirtualMembers, domain.VirtualRepoMember{MemberRepo: *m, Priority: i + 1})
 	}
 	return repo
-}
-
-// ExpectStatus stops the test if the response has another status.
-func ExpectStatus(t *testing.T, rec *httptest.ResponseRecorder, status int) {
-	t.Helper()
-	if rec.Code != status {
-		t.Fatalf("expected %d, got %d: %s", status, rec.Code, rec.Body.String())
-	}
-}
-
-// ExpectResponse stops the test if the response has another status or body.
-func ExpectResponse(t *testing.T, rec *httptest.ResponseRecorder, status int, body string) {
-	t.Helper()
-	if rec.Code != status || rec.Body.String() != body {
-		t.Fatalf("got %d %q, want %d %q", rec.Code, rec.Body.String(), status, body)
-	}
 }
 
 // MultipartRequest builds a POST request that uploads one file.

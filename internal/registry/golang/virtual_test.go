@@ -49,20 +49,16 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 	for _, mod := range modules {
 		// Public files that were cached before the private module was published.
 		for _, ext := range exts {
-			registrytest.ExpectStatus(t, env.Get(proxied, mod+"/@v/v9.9.9"+ext), http.StatusOK)
+			env.Get(proxied, mod+"/@v/v9.9.9"+ext).ExpectStatus(t, http.StatusOK)
 		}
 		for _, ext := range exts {
-			registrytest.ExpectStatus(t, upload(env, mod+"/@v/v1.0.0"+ext, "private"), http.StatusCreated)
+			upload(env, mod+"/@v/v1.0.0"+ext, "private").ExpectStatus(t, http.StatusCreated)
 		}
 
 		t.Run("private "+mod, func(t *testing.T) {
 			public.TakeRequests()
 			expect(t, mod+"/@v/list", http.StatusOK, "v1.0.0")
-			latestRec := env.Get(virtual, mod+"/@latest")
-			registrytest.ExpectStatus(t, latestRec, http.StatusOK)
-			if info := decodeVersionInfo(t, latestRec); info.Version != "v1.0.0" {
-				t.Errorf("GET %s/@latest: got version %q, want v1.0.0", mod, info.Version)
-			}
+			expectVersion(t, env.Get(virtual, mod+"/@latest"), "v1.0.0")
 			expect(t, mod+"/@v/v1.0.0.info", http.StatusOK, "")
 			expect(t, mod+"/@v/v1.0.0.mod", http.StatusOK, "private")
 			expect(t, mod+"/@v/v1.0.0.zip", http.StatusOK, "private")
@@ -88,11 +84,7 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 	expectPublic := func(t *testing.T, mod string) {
 		t.Helper()
 		expect(t, mod+"/@v/list", http.StatusOK, "v9.9.9")
-		latestRec := env.Get(virtual, mod+"/@latest")
-		registrytest.ExpectStatus(t, latestRec, http.StatusOK)
-		if info := decodeVersionInfo(t, latestRec); info.Version != "v9.9.9" {
-			t.Errorf("GET %s/@latest: got version %q, want v9.9.9", mod, info.Version)
-		}
+		expectVersion(t, env.Get(virtual, mod+"/@latest"), "v9.9.9")
 		for _, ext := range exts {
 			expect(t, mod+"/@v/v9.9.9"+ext, http.StatusOK, "public")
 		}

@@ -22,5 +22,5 @@ func TestPathParsingAndListRouting(t *testing.T) {
 	env.Repo.Type = domain.RepositoryTypeProxy
 	env.Repo.UpstreamURL = upstream.URL
 
-	registrytest.ExpectResponse(t, env.Get(env.Repo, "/github.com/gin-gonic/gin/@v/list"), http.StatusOK, "v1.2.3\nv1.2.4")
+	env.Get(env.Repo, "/github.com/gin-gonic/gin/@v/list").ExpectResponse(t, http.StatusOK, "v1.2.3\nv1.2.4")
 }

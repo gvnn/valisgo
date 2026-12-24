@@ -35,15 +35,15 @@ func TestProxyDownloadResolvesFromUpstreamMetadataAndIgnoresQueryUpstream(t *tes
 		if got := evil.TakeRequests(); len(got) != 0 {
 			t.Fatalf("SSRF: evil host was contacted: %v", got)
 		}
-		registrytest.ExpectResponse(t, rec, http.StatusOK, "tgz-bytes")
+		rec.ExpectResponse(t, http.StatusOK, "tgz-bytes")
 	})
 
 	t.Run("scoped package resolves from metadata", func(t *testing.T) {
-		registrytest.ExpectResponse(t, env.Get(repo, "/@types/node/-/node-20.0.0.tgz"), http.StatusOK, "scoped-tgz-bytes")
+		env.Get(repo, "/@types/node/-/node-20.0.0.tgz").ExpectResponse(t, http.StatusOK, "scoped-tgz-bytes")
 	})
 
 	t.Run("unknown tarball returns 404", func(t *testing.T) {
-		registrytest.ExpectStatus(t, env.Get(repo, "/is-odd/-/is-odd-9.9.9.tgz"), http.StatusNotFound)
+		env.Get(repo, "/is-odd/-/is-odd-9.9.9.tgz").ExpectStatus(t, http.StatusNotFound)
 	})
 }
 
@@ -62,11 +62,11 @@ func TestProxyDownloadReturnsErrorStatusOnUpstreamFailure(t *testing.T) {
 	env, repo := newEnv(t), registrytest.Proxy(upstream.URL)
 
 	t.Run("upstream 404 returns 404", func(t *testing.T) {
-		registrytest.ExpectStatus(t, env.Get(repo, "/is-odd/-/missing.tgz"), http.StatusNotFound)
+		env.Get(repo, "/is-odd/-/missing.tgz").ExpectStatus(t, http.StatusNotFound)
 	})
 
 	t.Run("upstream 500 returns 502", func(t *testing.T) {
-		registrytest.ExpectStatus(t, env.Get(repo, "/is-odd/-/broken.tgz"), http.StatusBadGateway)
+		env.Get(repo, "/is-odd/-/broken.tgz").ExpectStatus(t, http.StatusBadGateway)
 	})
 }
 

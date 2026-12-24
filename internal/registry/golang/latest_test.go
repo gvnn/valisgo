@@ -1,10 +1,8 @@
 package golang
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -12,28 +10,27 @@ import (
 	"valisgo/internal/testutil/registrytest"
 )
 
-func decodeVersionInfo(t *testing.T, rec *httptest.ResponseRecorder) VersionInfo {
+// expectVersion checks the version in a .info or @latest response.
+func expectVersion(t *testing.T, rec *registrytest.Response, want string) {
 	t.Helper()
+	if info := registrytest.DecodeJSON[VersionInfo](t, rec); info.Version != want {
+		t.Fatalf("%s, want version %q", rec, want)
+	}
 	if got := rec.Header().Get("Content-Type"); got != "application/json" {
-		t.Errorf("Content-Type = %q, want %q", got, "application/json")
+		t.Errorf("Content-Type = %q, want application/json", got)
 	}
-	var info VersionInfo
-	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
-		t.Fatalf("failed to decode VersionInfo %q: %v", rec.Body.String(), err)
-	}
-	return info
 }
 
 func TestLatestLocal(t *testing.T) {
 	t.Run("missing module returns 404", func(t *testing.T) {
 		env := newEnv(t)
-		registrytest.ExpectStatus(t, env.Get(registrytest.Local(), "/example.com/missing/@latest"), http.StatusNotFound)
+		env.Get(registrytest.Local(), "/example.com/missing/@latest").ExpectStatus(t, http.StatusNotFound)
 	})
 
 	t.Run("module without .mod file returns 404", func(t *testing.T) {
 		env := newEnv(t)
-		registrytest.ExpectStatus(t, upload(env, "/example.com/incomplete/@v/v1.0.0.zip", "zip"), http.StatusCreated)
-		registrytest.ExpectStatus(t, env.Get(registrytest.Local(), "/example.com/incomplete/@latest"), http.StatusNotFound)
+		upload(env, "/example.com/incomplete/@v/v1.0.0.zip", "zip").ExpectStatus(t, http.StatusCreated)
+		env.Get(registrytest.Local(), "/example.com/incomplete/@latest").ExpectStatus(t, http.StatusNotFound)
 	})
 
 	t.Run("untagged module picks newest pseudo-version", func(t *testing.T) {
@@ -43,14 +40,10 @@ func TestLatestLocal(t *testing.T) {
 			newer = "v0.0.0-20240615120000-1234567890ab"
 		)
 		for _, v := range []string{older, newer} {
-			registrytest.ExpectStatus(t, upload(env, "/example.com/untagged/@v/"+v+".mod", "module example.com/untagged"), http.StatusCreated)
+			upload(env, "/example.com/untagged/@v/"+v+".mod", "module example.com/untagged").ExpectStatus(t, http.StatusCreated)
 		}
 
-		rec := env.Get(registrytest.Local(), "/example.com/untagged/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusOK)
-		if info := decodeVersionInfo(t, rec); info.Version != newer {
-			t.Fatalf("Version = %q, want %q", info.Version, newer)
-		}
+		expectVersion(t, env.Get(registrytest.Local(), "/example.com/untagged/@latest"), newer)
 	})
 
 	t.Run("prefers highest release over prereleases and pseudo-versions", func(t *testing.T) {
@@ -62,27 +55,19 @@ func TestLatestLocal(t *testing.T) {
 			"v1.11.0-0.20240615120000-1234567890ab",
 		}
 		for _, v := range versions {
-			registrytest.ExpectStatus(t, upload(env, "/example.com/mod/@v/"+v+".mod", "module example.com/mod"), http.StatusCreated)
+			upload(env, "/example.com/mod/@v/"+v+".mod", "module example.com/mod").ExpectStatus(t, http.StatusCreated)
 		}
 		// An incomplete v1.12.0 without .mod must not be chosen.
-		registrytest.ExpectStatus(t, upload(env, "/example.com/mod/@v/v1.12.0.zip", "zip"), http.StatusCreated)
+		upload(env, "/example.com/mod/@v/v1.12.0.zip", "zip").ExpectStatus(t, http.StatusCreated)
 
-		rec := env.Get(registrytest.Local(), "/example.com/mod/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusOK)
-		if info := decodeVersionInfo(t, rec); info.Version != "v1.10.0" {
-			t.Fatalf("Version = %q, want %q", info.Version, "v1.10.0")
-		}
+		expectVersion(t, env.Get(registrytest.Local(), "/example.com/mod/@latest"), "v1.10.0")
 	})
 
 	t.Run("escaped uppercase module path and prerelease version", func(t *testing.T) {
 		env := newEnv(t)
-		registrytest.ExpectStatus(t, upload(env, "/example.com/!upper/@v/v0.1.0-!beta.1.mod", "module example.com/Upper"), http.StatusCreated)
+		upload(env, "/example.com/!upper/@v/v0.1.0-!beta.1.mod", "module example.com/Upper").ExpectStatus(t, http.StatusCreated)
 
-		rec := env.Get(registrytest.Local(), "/example.com/!upper/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusOK)
-		if info := decodeVersionInfo(t, rec); info.Version != "v0.1.0-Beta.1" {
-			t.Fatalf("Version = %q, want %q", info.Version, "v0.1.0-Beta.1")
-		}
+		expectVersion(t, env.Get(registrytest.Local(), "/example.com/!upper/@latest"), "v0.1.0-Beta.1")
 	})
 
 	t.Run("database error returns 500 without leaking raw error", func(t *testing.T) {
@@ -90,7 +75,7 @@ func TestLatestLocal(t *testing.T) {
 		env.Packages.GetErr = errors.New("pq: secret connection detail")
 
 		rec := env.Get(registrytest.Local(), "/example.com/mod/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusInternalServerError)
+		rec.ExpectStatus(t, http.StatusInternalServerError)
 		if strings.Contains(rec.Body.String(), "secret") {
 			t.Fatalf("500 response leaked internal error: %q", rec.Body.String())
 		}
@@ -98,7 +83,7 @@ func TestLatestLocal(t *testing.T) {
 
 	t.Run("uploading to @latest is rejected", func(t *testing.T) {
 		env := newEnv(t)
-		registrytest.ExpectStatus(t, upload(env, "/example.com/mod/@latest", "{}"), http.StatusBadRequest)
+		upload(env, "/example.com/mod/@latest", "{}").ExpectStatus(t, http.StatusBadRequest)
 	})
 }
 
@@ -130,33 +115,31 @@ func TestLatestProxy(t *testing.T) {
 
 	t.Run("proxies and caches upstream @latest", func(t *testing.T) {
 		rec := env.Get(repo, "/example.com/untagged/@latest")
-		registrytest.ExpectResponse(t, rec, http.StatusOK, untaggedJSON)
+		rec.ExpectResponse(t, http.StatusOK, untaggedJSON)
 		if got := rec.Header().Get("Content-Type"); got != "application/json" {
 			t.Errorf("Content-Type = %q, want application/json", got)
 		}
 
 		// Cache entry was populated.
-		if got := env.Blob(t, "metadata/11/golang/example.com/untagged/latest"); got != untaggedJSON {
-			t.Fatalf("cached metadata = %q, want %q", got, untaggedJSON)
-		}
+		env.ExpectBlob(t, "metadata/11/golang/example.com/untagged/latest", untaggedJSON)
 
 		// Second request is served from cache.
 		rec2 := env.Get(repo, "/example.com/untagged/@latest")
-		registrytest.ExpectResponse(t, rec2, http.StatusOK, untaggedJSON)
+		rec2.ExpectResponse(t, http.StatusOK, untaggedJSON)
 	})
 
 	t.Run("forwards escaped uppercase module path", func(t *testing.T) {
 		rec := env.Get(repo, "/example.com/!upper/@latest")
-		registrytest.ExpectResponse(t, rec, http.StatusOK, upperJSON)
+		rec.ExpectResponse(t, http.StatusOK, upperJSON)
 	})
 
 	t.Run("maps upstream 404 and 410 to 404", func(t *testing.T) {
-		registrytest.ExpectStatus(t, env.Get(repo, "/example.com/missing/@latest"), http.StatusNotFound)
-		registrytest.ExpectStatus(t, env.Get(repo, "/example.com/gone/@latest"), http.StatusNotFound)
+		env.Get(repo, "/example.com/missing/@latest").ExpectStatus(t, http.StatusNotFound)
+		env.Get(repo, "/example.com/gone/@latest").ExpectStatus(t, http.StatusNotFound)
 	})
 
 	t.Run("maps upstream 500 to 502", func(t *testing.T) {
-		registrytest.ExpectStatus(t, env.Get(repo, "/example.com/broken/@latest"), http.StatusBadGateway)
+		env.Get(repo, "/example.com/broken/@latest").ExpectStatus(t, http.StatusBadGateway)
 	})
 }
 
@@ -167,47 +150,22 @@ func TestLatestVirtual(t *testing.T) {
 		local2 := &domain.Repository{ID: 21, Name: "local-2", Type: domain.RepositoryTypeLocal}
 		virtual := registrytest.Virtual(local1, local2)
 
-		put := func(repo *domain.Repository, path string) {
-			t.Helper()
-			req := httptest.NewRequest(http.MethodPut, path, strings.NewReader("module m"))
-			registrytest.ExpectStatus(t, env.Do(repo, req), http.StatusCreated)
-		}
+		env.Put(local1, "/example.com/multi/@v/v1.0.0.mod", "module m").ExpectStatus(t, http.StatusCreated)
+		env.Put(local2, "/example.com/multi/@v/v1.2.0.mod", "module m").ExpectStatus(t, http.StatusCreated)
+		env.Put(local2, "/example.com/multi/@v/v1.3.0-alpha.1.mod", "module m").ExpectStatus(t, http.StatusCreated)
 
-		put(local1, "/example.com/multi/@v/v1.0.0.mod")
-		put(local2, "/example.com/multi/@v/v1.2.0.mod")
-		put(local2, "/example.com/multi/@v/v1.3.0-alpha.1.mod")
-
-		rec := env.Get(virtual, "/example.com/multi/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusOK)
-		if info := decodeVersionInfo(t, rec); info.Version != "v1.2.0" {
-			t.Fatalf("Version = %q, want %q", info.Version, "v1.2.0")
-		}
+		expectVersion(t, env.Get(virtual, "/example.com/multi/@latest"), "v1.2.0")
 	})
 
 	t.Run("merges proxy members and keeps higher priority on tie", func(t *testing.T) {
-		first := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/example.com/tie/@latest":
-				w.Write([]byte(`{"Version":"v1.0.0","Time":"2024-01-01T00:00:00Z","Origin":{"VCS":"first"}}`))
-			case "/example.com/second-only/@latest":
-				http.NotFound(w, r)
-			case "/example.com/newer-in-second/@latest":
-				w.Write([]byte(`{"Version":"v0.0.0-20230101000000-abcdefabcdef","Time":"2023-01-01T00:00:00Z"}`))
-			default:
-				http.NotFound(w, r)
-			}
+		first := registrytest.StaticUpstream(t, map[string]string{
+			"/example.com/tie/@latest":             `{"Version":"v1.0.0","Time":"2024-01-01T00:00:00Z","Origin":{"VCS":"first"}}`,
+			"/example.com/newer-in-second/@latest": `{"Version":"v0.0.0-20230101000000-abcdefabcdef","Time":"2023-01-01T00:00:00Z"}`,
 		})
-		second := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/example.com/tie/@latest":
-				w.Write([]byte(`{"Version":"v1.0.0","Time":"2024-01-01T00:00:00Z","Origin":{"VCS":"second"}}`))
-			case "/example.com/second-only/@latest":
-				w.Write([]byte(`{"Version":"v0.0.0-20240615120000-1234567890ab","Time":"2024-06-15T12:00:00Z"}`))
-			case "/example.com/newer-in-second/@latest":
-				w.Write([]byte(`{"Version":"v0.0.0-20240615120000-1234567890ab","Time":"2024-06-15T12:00:00Z"}`))
-			default:
-				http.NotFound(w, r)
-			}
+		second := registrytest.StaticUpstream(t, map[string]string{
+			"/example.com/tie/@latest":             `{"Version":"v1.0.0","Time":"2024-01-01T00:00:00Z","Origin":{"VCS":"second"}}`,
+			"/example.com/second-only/@latest":     `{"Version":"v0.0.0-20240615120000-1234567890ab","Time":"2024-06-15T12:00:00Z"}`,
+			"/example.com/newer-in-second/@latest": `{"Version":"v0.0.0-20240615120000-1234567890ab","Time":"2024-06-15T12:00:00Z"}`,
 		})
 
 		env := newEnv(t)
@@ -216,55 +174,35 @@ func TestLatestVirtual(t *testing.T) {
 		virtual := registrytest.Virtual(proxy1, proxy2)
 
 		rec := env.Get(virtual, "/example.com/tie/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusOK)
+		rec.ExpectStatus(t, http.StatusOK)
 		if !strings.Contains(rec.Body.String(), `"first"`) {
 			t.Fatalf("expected higher-priority proxy response on tie, got %q", rec.Body.String())
 		}
 
-		rec = env.Get(virtual, "/example.com/second-only/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusOK)
-		if info := decodeVersionInfo(t, rec); info.Version != "v0.0.0-20240615120000-1234567890ab" {
-			t.Fatalf("Version = %q", info.Version)
-		}
+		expectVersion(t, env.Get(virtual, "/example.com/second-only/@latest"), "v0.0.0-20240615120000-1234567890ab")
 
-		rec = env.Get(virtual, "/example.com/newer-in-second/@latest")
-		registrytest.ExpectStatus(t, rec, http.StatusOK)
-		if info := decodeVersionInfo(t, rec); info.Version != "v0.0.0-20240615120000-1234567890ab" {
-			t.Fatalf("Version = %q", info.Version)
-		}
+		expectVersion(t, env.Get(virtual, "/example.com/newer-in-second/@latest"), "v0.0.0-20240615120000-1234567890ab")
 
-		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/nowhere/@latest"), http.StatusNotFound)
+		env.Get(virtual, "/example.com/nowhere/@latest").ExpectStatus(t, http.StatusNotFound)
 	})
 
 	t.Run("untagged upstream module returns 200 empty list so go falls back to @latest", func(t *testing.T) {
 		const pseudo = "v0.0.0-20240615120000-1234567890ab"
-		upstream := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/example.com/untagged/@v/list":
-				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				w.WriteHeader(http.StatusOK)
-			case "/example.com/untagged/@latest":
-				w.Header().Set("Content-Type", "application/json")
-				w.Write([]byte(`{"Version":"` + pseudo + `","Time":"2024-06-15T12:00:00Z"}`))
-			default:
-				http.NotFound(w, r)
-			}
+		upstream := registrytest.StaticUpstream(t, map[string]string{
+			"/example.com/untagged/@v/list": "",
+			"/example.com/untagged/@latest": `{"Version":"` + pseudo + `","Time":"2024-06-15T12:00:00Z"}`,
 		})
 
 		env := newEnv(t)
 		virtual := registrytest.Virtual(registrytest.Local(), registrytest.Proxy(upstream.URL))
 
-		registrytest.ExpectResponse(t, env.Get(virtual, "/example.com/untagged/@v/list"), http.StatusOK, "")
+		env.Get(virtual, "/example.com/untagged/@v/list").ExpectResponse(t, http.StatusOK, "")
 
-		latestRec := env.Get(virtual, "/example.com/untagged/@latest")
-		registrytest.ExpectStatus(t, latestRec, http.StatusOK)
-		if info := decodeVersionInfo(t, latestRec); info.Version != pseudo {
-			t.Fatalf("Version = %q, want %q", info.Version, pseudo)
-		}
+		expectVersion(t, env.Get(virtual, "/example.com/untagged/@latest"), pseudo)
 
 		// A module unknown to every member still gets 404 on both endpoints.
-		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/unknown/@v/list"), http.StatusNotFound)
-		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/unknown/@latest"), http.StatusNotFound)
+		env.Get(virtual, "/example.com/unknown/@v/list").ExpectStatus(t, http.StatusNotFound)
+		env.Get(virtual, "/example.com/unknown/@latest").ExpectStatus(t, http.StatusNotFound)
 	})
 
 	t.Run("proxy outage or malformed response returns 502 instead of 404", func(t *testing.T) {
@@ -279,7 +217,7 @@ func TestLatestVirtual(t *testing.T) {
 		env := newEnv(t)
 		virtual := registrytest.Virtual(registrytest.Local(), registrytest.Proxy(broken.URL))
 
-		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/down/@latest"), http.StatusBadGateway)
-		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/badjson/@latest"), http.StatusBadGateway)
+		env.Get(virtual, "/example.com/down/@latest").ExpectStatus(t, http.StatusBadGateway)
+		env.Get(virtual, "/example.com/badjson/@latest").ExpectStatus(t, http.StatusBadGateway)
 	})
 }

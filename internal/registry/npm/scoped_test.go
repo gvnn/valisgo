@@ -2,7 +2,6 @@ package npm
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -18,13 +17,7 @@ import (
 func install(t *testing.T, env *registrytest.Env, repo *domain.Repository, name, version string) string {
 	t.Helper()
 	rec := env.Get(repo, "/"+strings.Replace(name, "/", "%2f", 1))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("metadata for %s: expected 200, got %d: %s", name, rec.Code, rec.Body.String())
-	}
-	var meta PackageMetadata
-	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
-		t.Fatalf("metadata for %s: %v", name, err)
-	}
+	meta := registrytest.DecodeJSON[PackageMetadata](t, rec)
 	v, ok := meta.Versions[version]
 	if !ok {
 		t.Fatalf("metadata for %s has no version %s: %s", name, version, rec.Body.String())
@@ -41,9 +34,7 @@ func install(t *testing.T, env *registrytest.Env, repo *domain.Repository, name,
 		}
 	}
 	rec = env.Get(repo, "/"+parts[5])
-	if rec.Code != http.StatusOK {
-		t.Fatalf("tarball %s: expected 200, got %d: %s", u.Path, rec.Code, rec.Body.String())
-	}
+	rec.ExpectStatus(t, http.StatusOK)
 	return rec.Body.String()
 }
 

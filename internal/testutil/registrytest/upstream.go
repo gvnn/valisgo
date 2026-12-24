@@ -1,6 +1,7 @@
 package registrytest
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -27,6 +28,20 @@ func NewUpstream(t *testing.T, handler http.HandlerFunc) *Upstream {
 	}))
 	t.Cleanup(u.Close)
 	return u
+}
+
+// StaticUpstream serves a fixed body for each path and 404 for any other. Use
+// NewUpstream for other statuses, headers or logic.
+func StaticUpstream(t *testing.T, bodies map[string]string) *Upstream {
+	t.Helper()
+	return NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		body, ok := bodies[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, body)
+	})
 }
 
 // TakeRequests returns the paths requested since the last call.

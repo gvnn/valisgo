@@ -1,0 +1,139 @@
+package registrytest
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"runtime"
+	"strings"
+	"testing"
+
+	"valisgo/internal/domain"
+)
+
+// recorder collects failures instead of failing the test.
+type recorder struct {
+	testing.TB
+	failures []string
+}
+
+func (r *recorder) Helper() {}
+
+func (r *recorder) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func (r *recorder) Fatalf(format string, args ...any) {
+	r.Errorf(format, args...)
+	runtime.Goexit()
+}
+
+// failures returns what check reports.
+func failures(check func(t testing.TB)) string {
+	r := &recorder{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		check(r)
+	}()
+	<-done
+	return strings.Join(r.failures, "\n")
+}
+
+func newEchoEnv(t *testing.T) *Env {
+	env := New(t, domain.FormatFile)
+	env.Router = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+		w.Write([]byte("body"))
+	})
+	return env
+}
+
+func TestResponseChecks(t *testing.T) {
+	rec := newEchoEnv(t).Get(Local(), "/a%2fb?q=1")
+	const got = `GET /a%2fb?q=1 (local repository): got 418 "body"`
+
+	tests := []struct {
+		name  string
+		check func(t testing.TB)
+		want  string
+	}{
+		{"same status", func(t testing.TB) { rec.ExpectStatus(t, 418) }, ""},
+		{"other status", func(t testing.TB) { rec.ExpectStatus(t, 200) }, got + ", want 200"},
+		{"same response", func(t testing.TB) { rec.ExpectResponse(t, 418, "body") }, ""},
+		{"other body", func(t testing.TB) { rec.ExpectResponse(t, 418, "other") }, got + `, want 418 "other"`},
+		{"JSON with another status", func(t testing.TB) { DecodeJSON[any](t, rec) }, got + ", want 200"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := failures(tc.check); got != tc.want {
+				t.Errorf("got failure %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDecodeJSON(t *testing.T) {
+	env := New(t, domain.FormatFile)
+	env.Router = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(r.URL.Query().Get("body")))
+	})
+
+	if got := DecodeJSON[map[string]int](t, env.Get(Local(), "/?body={%22a%22:1}")); got["a"] != 1 {
+		t.Errorf("got %v, want a = 1", got)
+	}
+	for _, body := range []string{"not-json", `["wrong-type"]`, ""} {
+		rec := env.Get(Local(), "/?body="+url.QueryEscape(body))
+		got := failures(func(t testing.TB) { DecodeJSON[map[string]int](t, rec) })
+		if want := rec.String() + ", want valid JSON: "; !strings.HasPrefix(got, want) {
+			t.Errorf("body %q: got failure %q, want prefix %q", body, got, want)
+		}
+	}
+}
+
+// http.NewRequest leaves RequestURI empty, unlike httptest.NewRequest.
+func TestResponseNamesClientRequest(t *testing.T) {
+	req, err := http.NewRequest(http.MethodPut, "http://example.com/a%2fb?q=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `PUT /a%2fb?q=1 (local repository): got 418 "body"`
+	if got := newEchoEnv(t).Do(Local(), req).String(); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExpectNothingStored(t *testing.T) {
+	tests := []struct {
+		name  string
+		store func(env *Env) error
+		want  string
+	}{
+		{"nothing", func(env *Env) error { return nil }, ""},
+		{"package", func(env *Env) error { return env.Packages.Create(&domain.Package{Name: "pkg"}) }, "unexpected package record"},
+		{"file", func(env *Env) error { return env.Files.Create(&domain.PackageFile{Filename: "f"}) }, "unexpected file record"},
+		{"blob", func(env *Env) error { return env.Storage.Put(t.Context(), "10/dir/f", strings.NewReader("x")) }, `unexpected blob: "10/dir/f"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEchoEnv(t)
+			if err := tc.store(env); err != nil {
+				t.Fatal(err)
+			}
+			got := failures(func(t testing.TB) { env.ExpectNothingStored(t) })
+			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+				t.Errorf("got failure %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStoragePutErr(t *testing.T) {
+	env := newEchoEnv(t)
+	env.Storage.PutErr = errors.New("disk full")
+	if err := env.Storage.Put(t.Context(), "key", strings.NewReader("x")); !errors.Is(err, env.Storage.PutErr) {
+		t.Errorf("got %v, want %v", err, env.Storage.PutErr)
+	}
+	env.ExpectNothingStored(t)
+}
