@@ -79,6 +79,9 @@ func (p *GoProtocol) localListVersions(req *http.Request, repo *domain.Repositor
 	if err != nil {
 		return nil, err
 	}
+	if len(files) == 0 {
+		return nil, errNotFound
+	}
 
 	versionsMap := make(map[string]bool)
 	for _, f := range files {
@@ -105,6 +108,7 @@ func parseVersionsToMap(content []byte, versionsMap map[string]bool) {
 
 func (p *GoProtocol) virtualListVersions(req *http.Request, reg *domain.Registry, repo *domain.Repository, modulePath string) ([]byte, error) {
 	versionsMap := make(map[string]bool)
+	found := false
 
 	for _, member := range repo.VirtualMembers {
 		var content []byte
@@ -123,16 +127,17 @@ func (p *GoProtocol) virtualListVersions(req *http.Request, reg *domain.Registry
 			continue
 		}
 
+		found = true
 		parseVersionsToMap(content, versionsMap)
+	}
+
+	if !found {
+		return nil, errNotFound
 	}
 
 	var versions []string
 	for v := range versionsMap {
 		versions = append(versions, v)
-	}
-
-	if len(versions) == 0 {
-		return nil, errNotFound
 	}
 
 	return []byte(strings.Join(versions, "\n")), nil

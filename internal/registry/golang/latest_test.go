@@ -236,6 +236,37 @@ func TestLatestVirtual(t *testing.T) {
 		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/nowhere/@latest"), http.StatusNotFound)
 	})
 
+	t.Run("untagged upstream module returns 200 empty list so go falls back to @latest", func(t *testing.T) {
+		const pseudo = "v0.0.0-20240615120000-1234567890ab"
+		upstream := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/example.com/untagged/@v/list":
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+			case "/example.com/untagged/@latest":
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"Version":"` + pseudo + `","Time":"2024-06-15T12:00:00Z"}`))
+			default:
+				http.NotFound(w, r)
+			}
+		})
+
+		env := newEnv(t)
+		virtual := registrytest.Virtual(registrytest.Local(), registrytest.Proxy(upstream.URL))
+
+		registrytest.ExpectResponse(t, env.Get(virtual, "/example.com/untagged/@v/list"), http.StatusOK, "")
+
+		latestRec := env.Get(virtual, "/example.com/untagged/@latest")
+		registrytest.ExpectStatus(t, latestRec, http.StatusOK)
+		if info := decodeVersionInfo(t, latestRec); info.Version != pseudo {
+			t.Fatalf("Version = %q, want %q", info.Version, pseudo)
+		}
+
+		// A module unknown to every member still gets 404 on both endpoints.
+		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/unknown/@v/list"), http.StatusNotFound)
+		registrytest.ExpectStatus(t, env.Get(virtual, "/example.com/unknown/@latest"), http.StatusNotFound)
+	})
+
 	t.Run("proxy outage or malformed response returns 502 instead of 404", func(t *testing.T) {
 		broken := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/example.com/badjson/@latest" {
