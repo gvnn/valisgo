@@ -60,9 +60,9 @@ func TestLocalMetadataErrorsDoNotLeakRawErrors(t *testing.T) {
 
 func TestVirtualMetadataProxyErrors(t *testing.T) {
 	healthy := registrytest.StaticUpstream(t, map[string]string{
-		"/example.com/partial/@v/list":        "v1.0.0\n",
-		"/example.com/partial/@v/v1.0.0.info": `{"Version":"v1.0.0","Time":"2024-01-01T00:00:00Z"}`,
-		"/example.com/only-second/@v/list":    "v1.0.0\n",
+		"/example.com/partial/@v/list":            "v1.0.0\n",
+		"/example.com/partial/@v/v1.0.0.info":     `{"Version":"v1.0.0","Time":"2024-01-01T00:00:00Z"}`,
+		"/example.com/only-second/@v/list":        "v1.0.0\n",
 		"/example.com/only-second/@v/v1.0.0.info": `{"Version":"v1.0.0","Time":"2024-01-01T00:00:00Z"}`,
 	})
 	down := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
