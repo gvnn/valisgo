@@ -40,7 +40,7 @@ Small, independent fixes that do not need to wait for the storage redesign. Each
 - [x] Return errors for npm uploads that fail or do nothing. Storage and database failures are logged but still answer `201`, as do `npm deprecate`-style requests without attachments.
 - [x] Validate uploads against their target: npm payload name must match the URL, and PyPI filenames must match the declared name and version.
 - [ ] Block uploads to `proxy` repositories in PyPI, npm, and Generic (only Go does this today).
-- [ ] Persist rotated refresh tokens in `valisgo-cli proxy`. The keyring is only written at login, so providers that rotate refresh tokens can force a new login after the proxy restarts.
+- [x] Persist rotated refresh tokens in `valisgo-cli proxy`. The keyring is only written at login, so providers that rotate refresh tokens can force a new login after the proxy restarts.
 
 ### 2. Artifact Integrity & Storage
 - [ ] Migrate to content-addressed blob storage (`sha256` keys + `Blob` table) with multi-hash tracking (`sha256`, `sha1`, `sha512`, `md5`), writing to a temporary blob and committing in a DB transaction so concurrent uploads cannot overwrite or delete published artifacts either. Include a migration for existing `{repoID}/{path}` blobs and basic GC of unreferenced and abandoned temporary blobs, since repository deletion depends on it.

@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -54,7 +56,14 @@ var proxyCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("no refresh token found. please run 'valisgo-cli login'")
 			}
-			ts = authenticator.GetTokenSource(ctx, refreshToken)
+			ts = auth.PersistRefreshTokens(
+				authenticator.GetTokenSource(ctx, refreshToken),
+				refreshToken,
+				persistRefreshToken(
+					func() (string, error) { return keyring.Get("valisgo", "refresh_token") },
+					func(token string) error { return keyring.Set("valisgo", "refresh_token", token) },
+				),
+			)
 		}
 
 		srv, err := proxy.NewServer(proxyUpstream, bindAddr, ts)
@@ -64,6 +73,29 @@ var proxyCmd = &cobra.Command{
 
 		return srv.Start(ctx)
 	},
+}
+
+// persistRefreshToken updates the keyring only if it still holds the previous
+// refresh token, avoiding overwriting a logout or a newer login.
+func persistRefreshToken(get func() (string, error), set func(string) error) func(previous, next string) error {
+	return func(previous, next string) error {
+		current, err := get()
+		if errors.Is(err, keyring.ErrNotFound) {
+			slog.Info("Skipping refresh token update: token was removed from keyring")
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("failed to read refresh token from keyring: %w", err)
+		}
+		if current != previous {
+			slog.Info("Skipping refresh token update: keyring holds a different token")
+			return nil
+		}
+		if err := set(next); err != nil {
+			return fmt.Errorf("failed to save refresh token to keyring: %w", err)
+		}
+		return nil
+	}
 }
 
 func init() {
