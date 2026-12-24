@@ -19,7 +19,7 @@ const defaultReturnTo = "/browse"
 // Any external URL, protocol-relative URL, backslash path, or control character
 // falls back to defaultReturnTo.
 func sanitizeReturnTo(raw string) string {
-	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, `/\`) {
 		return defaultReturnTo
 	}
 	if strings.ContainsRune(raw, '\\') {
