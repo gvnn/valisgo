@@ -1,6 +1,7 @@
 package golang
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,33 @@ var (
 	errNotFound   = errors.New("not found")
 	errBadGateway = errors.New("bad gateway")
 )
+
+func writeMetadataError(w http.ResponseWriter, modulePath, repoName string, err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errNotFound) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return true
+	}
+	if errors.Is(err, errBadGateway) {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+		return true
+	}
+	slog.Error("Failed to fetch Go module metadata", "module", modulePath, "repository", repoName, "error", err)
+	return registry.HandleInternalError(w, err)
+}
+
+func (p *GoProtocol) fetchUpstream(ctx context.Context, cacheKey, upstreamURL string) ([]byte, error) {
+	content, err := p.cacheService.FetchMetadata(ctx, cacheKey, upstreamURL, nil)
+	if err != nil {
+		if proxy.IsUpstreamNotFound(err) {
+			return nil, errNotFound
+		}
+		return nil, errBadGateway
+	}
+	return content, nil
+}
 
 func (p *GoProtocol) handleListVersions(w http.ResponseWriter, req *http.Request, modulePath string) {
 	repo := domain.RepositoryFromContext(req.Context())
@@ -41,12 +69,7 @@ func (p *GoProtocol) handleListVersions(w http.ResponseWriter, req *http.Request
 		err = errors.New("unsupported repository type")
 	}
 
-	if errors.Is(err, errNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if writeMetadataError(w, modulePath, repo.Name, err) {
 		return
 	}
 
@@ -57,13 +80,7 @@ func (p *GoProtocol) handleListVersions(w http.ResponseWriter, req *http.Request
 func (p *GoProtocol) proxyListVersions(req *http.Request, repo *domain.Repository, modulePath string) ([]byte, error) {
 	upstreamURL := fmt.Sprintf("%s/%s/@v/list", strings.TrimSuffix(repo.UpstreamURL, "/"), modulePath)
 	cacheKey := fmt.Sprintf("metadata/%d/golang/%s/list", repo.ID, modulePath)
-
-	content, err := p.cacheService.FetchMetadata(req.Context(), cacheKey, upstreamURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("bad gateway")
-	}
-
-	return content, nil
+	return p.fetchUpstream(req.Context(), cacheKey, upstreamURL)
 }
 
 func (p *GoProtocol) localListVersions(req *http.Request, repo *domain.Repository, modulePath string) ([]byte, error) {
@@ -118,13 +135,13 @@ func (p *GoProtocol) virtualListVersions(req *http.Request, reg *domain.Registry
 			content, err = p.proxyListVersions(req, &member.MemberRepo, modulePath)
 		} else {
 			content, err = p.localListVersions(req, &member.MemberRepo, modulePath)
-			if err != nil && !errors.Is(err, errNotFound) {
-				return nil, err
-			}
 		}
 
-		if err != nil {
+		if errors.Is(err, errNotFound) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 
 		found = true
@@ -160,12 +177,7 @@ func (p *GoProtocol) handleVersionInfo(w http.ResponseWriter, req *http.Request,
 		err = errors.New("unsupported repository type")
 	}
 
-	if errors.Is(err, errNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if writeMetadataError(w, modulePath, repo.Name, err) {
 		return
 	}
 
@@ -176,13 +188,7 @@ func (p *GoProtocol) handleVersionInfo(w http.ResponseWriter, req *http.Request,
 func (p *GoProtocol) proxyVersionInfo(req *http.Request, repo *domain.Repository, modulePath, version string) ([]byte, error) {
 	upstreamURL := fmt.Sprintf("%s/%s/@v/%s.info", strings.TrimSuffix(repo.UpstreamURL, "/"), modulePath, version)
 	cacheKey := fmt.Sprintf("metadata/%d/golang/%s/%s.info", repo.ID, modulePath, version)
-
-	content, err := p.cacheService.FetchMetadata(req.Context(), cacheKey, upstreamURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("bad gateway")
-	}
-
-	return content, nil
+	return p.fetchUpstream(req.Context(), cacheKey, upstreamURL)
 }
 
 func (p *GoProtocol) localVersionInfo(req *http.Request, repo *domain.Repository, modulePath, version string) ([]byte, error) {
@@ -228,14 +234,16 @@ func (p *GoProtocol) virtualVersionInfo(req *http.Request, repo *domain.Reposito
 			content, err = p.proxyVersionInfo(req, &member.MemberRepo, modulePath, version)
 		} else {
 			content, err = p.localVersionInfo(req, &member.MemberRepo, modulePath, version)
-			if err != nil && !errors.Is(err, errNotFound) {
-				return nil, err
-			}
 		}
 
-		if err == nil {
-			return content, nil
+		if errors.Is(err, errNotFound) {
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+
+		return content, nil
 	}
 
 	return nil, errNotFound
@@ -261,18 +269,7 @@ func (p *GoProtocol) handleLatest(w http.ResponseWriter, req *http.Request, modu
 		err = errors.New("unsupported repository type")
 	}
 
-	if errors.Is(err, errNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if errors.Is(err, errBadGateway) {
-		http.Error(w, "bad gateway", http.StatusBadGateway)
-		return
-	}
-	if err != nil {
-		slog.Error("Failed to fetch latest Go module version", "module", modulePath, "repository", repo.Name, "error", err)
-	}
-	if registry.HandleInternalError(w, err) {
+	if writeMetadataError(w, modulePath, repo.Name, err) {
 		return
 	}
 
@@ -283,16 +280,7 @@ func (p *GoProtocol) handleLatest(w http.ResponseWriter, req *http.Request, modu
 func (p *GoProtocol) proxyLatest(req *http.Request, repo *domain.Repository, modulePath string) ([]byte, error) {
 	upstreamURL := fmt.Sprintf("%s/%s/@latest", strings.TrimSuffix(repo.UpstreamURL, "/"), modulePath)
 	cacheKey := fmt.Sprintf("metadata/%d/golang/%s/latest", repo.ID, modulePath)
-
-	content, err := p.cacheService.FetchMetadata(req.Context(), cacheKey, upstreamURL, nil)
-	if err != nil {
-		if proxy.IsUpstreamNotFound(err) {
-			return nil, errNotFound
-		}
-		return nil, errBadGateway
-	}
-
-	return content, nil
+	return p.fetchUpstream(req.Context(), cacheKey, upstreamURL)
 }
 
 func (p *GoProtocol) localLatest(req *http.Request, repo *domain.Repository, modulePath string) ([]byte, error) {
