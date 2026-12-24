@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 )
 
 var (
@@ -13,9 +14,17 @@ var (
 	ErrUnsupportedAction = errors.New("unsupported action")
 )
 
-// ParsePath parses a goproxy path (e.g. <module>/@v/<version>.info)
-// and returns the module path, version (if any), and extension/action (.info, .mod, .zip, or list).
+// ParsePath parses a goproxy path (e.g. <module>/@v/<version>.info or
+// <module>/@latest) and returns the module path, version (if any), and
+// extension/action (.info, .mod, .zip, list, or latest).
 func ParsePath(path string) (modulePath, version, ext string, err error) {
+	if mod, ok := strings.CutSuffix(path, "/@latest"); ok {
+		if mod == "" || strings.Contains(mod, "/@v/") || strings.HasSuffix(mod, "/@v") {
+			return "", "", "", ErrInvalidPath
+		}
+		return mod, "", "latest", nil
+	}
+
 	idx := strings.LastIndex(path, "/@v/")
 	if idx == -1 {
 		return "", "", "", ErrInvalidPath
@@ -58,6 +67,21 @@ func validateUploadTarget(escapedPath, escapedVersion string) error {
 		return fmt.Errorf("version %q is not canonical", version)
 	}
 	return module.Check(path, version)
+}
+
+// isNewerLatest reports whether candidate should be preferred over best when
+// selecting a module's @latest version. Release versions beat pre-releases
+// (including pseudo-versions); otherwise the higher semver wins.
+func isNewerLatest(candidate, best string) bool {
+	if best == "" {
+		return true
+	}
+	candPre := semver.Prerelease(candidate) != ""
+	bestPre := semver.Prerelease(best) != ""
+	if candPre != bestPre {
+		return !candPre
+	}
+	return semver.Compare(candidate, best) > 0
 }
 
 // goBlobKey builds a storage key scoped to the module so that different

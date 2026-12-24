@@ -18,6 +18,11 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 			w.Write([]byte("v9.9.9\n"))
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/@latest") {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"Version":"v9.9.9","Time":"2024-01-01T00:00:00Z"}`))
+			return
+		}
 		w.Write([]byte("public"))
 	})
 
@@ -53,6 +58,11 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 		t.Run("private "+mod, func(t *testing.T) {
 			public.TakeRequests()
 			expect(t, mod+"/@v/list", http.StatusOK, "v1.0.0")
+			latestRec := env.Get(virtual, mod+"/@latest")
+			registrytest.ExpectStatus(t, latestRec, http.StatusOK)
+			if info := decodeVersionInfo(t, latestRec); info.Version != "v1.0.0" {
+				t.Errorf("GET %s/@latest: got version %q, want v1.0.0", mod, info.Version)
+			}
 			expect(t, mod+"/@v/v1.0.0.info", http.StatusOK, "")
 			expect(t, mod+"/@v/v1.0.0.mod", http.StatusOK, "private")
 			expect(t, mod+"/@v/v1.0.0.zip", http.StatusOK, "private")
@@ -67,6 +77,7 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 	t.Run("other spellings of a private path are rejected", func(t *testing.T) {
 		public.TakeRequests()
 		for _, mod := range []string{"/acme.com/./lib", "/acme.com//lib", "/acme.com/l%69b", "/acme.com%2flib", "/acme.com/Upper"} {
+			expect(t, mod+"/@latest", http.StatusBadRequest, "")
 			for _, file := range []string{"list", "v9.9.9.info", "v9.9.9.mod", "v9.9.9.zip"} {
 				expect(t, mod+"/@v/"+file, http.StatusBadRequest, "")
 			}
@@ -77,6 +88,11 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 	expectPublic := func(t *testing.T, mod string) {
 		t.Helper()
 		expect(t, mod+"/@v/list", http.StatusOK, "v9.9.9")
+		latestRec := env.Get(virtual, mod+"/@latest")
+		registrytest.ExpectStatus(t, latestRec, http.StatusOK)
+		if info := decodeVersionInfo(t, latestRec); info.Version != "v9.9.9" {
+			t.Errorf("GET %s/@latest: got version %q, want v9.9.9", mod, info.Version)
+		}
 		for _, ext := range exts {
 			expect(t, mod+"/@v/v9.9.9"+ext, http.StatusOK, "public")
 		}
@@ -100,6 +116,7 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 				*target = dbErr
 				defer func() { *target = nil }()
 				public.TakeRequests()
+				expect(t, "/acme.com/lib/@latest", http.StatusInternalServerError, "")
 				for _, file := range []string{"list", "v9.9.9.info", "v9.9.9.mod", "v9.9.9.zip"} {
 					expect(t, "/acme.com/lib/@v/"+file, http.StatusInternalServerError, "")
 				}

@@ -71,6 +71,8 @@ func (p *GoProtocol) handleCatchAll(w http.ResponseWriter, r *http.Request) {
 	switch ext {
 	case "list":
 		p.handleListVersions(w, r, modulePath)
+	case "latest":
+		p.handleLatest(w, r, modulePath)
 	case ".info":
 		p.handleVersionInfo(w, r, modulePath, version)
 	case ".mod", ".zip":
