@@ -29,7 +29,7 @@ func (p *GoProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if err != nil || ext == "list" {
+	if err != nil || ext == "list" || ext == "latest" {
 		http.Error(w, "unsupported upload type", http.StatusBadRequest)
 		return
 	}
