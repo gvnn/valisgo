@@ -51,9 +51,11 @@ func (s *PackageStore) Create(pkg *domain.Package) error {
 }
 
 // FileStore keeps package files in memory and enforces the unique index of the
-// real table. Set ListErr and HideExisting only while no request is running.
+// real table. Set ListErr, CreateErr, and HideExisting only while no request is
+// running.
 type FileStore struct {
-	ListErr error // returned by ListByPackage if set
+	ListErr   error // returned by ListByPackage if set
+	CreateErr error // returned by Create if set
 
 	// HideExisting makes lookups miss while Create still hits the unique index,
 	// as happens when another upload commits between the check and the insert.
@@ -107,6 +109,9 @@ func (s *FileStore) ListByPackage(packageID uint) ([]*domain.PackageFile, error)
 }
 
 func (s *FileStore) Create(file *domain.PackageFile) error {
+	if s.CreateErr != nil {
+		return s.CreateErr
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if slices.ContainsFunc(s.files, func(f *domain.PackageFile) bool {

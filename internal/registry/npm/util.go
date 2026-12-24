@@ -33,6 +33,9 @@ func validatePublish(req *http.Request, payload *PublishPayload) error {
 	if !isValidPackageName(payload.Name) || !publishableNameRegex.MatchString(payload.Name) {
 		return errors.New("invalid package name")
 	}
+	if len(payload.Attachments) == 0 {
+		return errors.New("publish payload has no attachments")
+	}
 
 	allowed := make(map[string]bool, len(payload.Versions))
 	for version := range payload.Versions {

@@ -2,13 +2,18 @@ package npm
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"valisgo/internal/domain"
+	"valisgo/internal/storage"
 	"valisgo/internal/testutil/registrytest"
 )
 
@@ -106,4 +111,76 @@ func TestHandleUploadValidatesTargetOnFileStorage(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failingStorage struct {
+	storage.Storage
+	putErr error
+}
+
+func (s failingStorage) Put(ctx context.Context, key string, data io.Reader) error {
+	if s.putErr != nil {
+		return s.putErr
+	}
+	return s.Storage.Put(ctx, key, data)
+}
+
+func TestHandleUploadReturnsErrorsOnNoOpAndFailures(t *testing.T) {
+	t.Run("deprecate-style request without attachments returns 400", func(t *testing.T) {
+		for _, body := range []string{
+			`{"name":"pkg","versions":{"1.0.0":{"deprecated":"use 2.0.0"}}}`,
+			`{"name":"pkg","versions":{"1.0.0":{}},"_attachments":{}}`,
+		} {
+			env, repo := newEnv(t), registrytest.Local()
+			req := httptest.NewRequest(http.MethodPut, "/pkg", strings.NewReader(body))
+			registrytest.ExpectStatus(t, env.Do(repo, req), http.StatusBadRequest)
+			if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("pkg", repo.ID); pkg != nil {
+				t.Fatalf("expected no package record to be created, got %+v", pkg)
+			}
+		}
+	})
+
+	t.Run("invalid base64 attachment returns 400 and stores nothing", func(t *testing.T) {
+		env, repo := newEnv(t), registrytest.Local()
+		payload := PublishPayload{
+			Name: "pkg",
+			Versions: map[string]json.RawMessage{
+				"1.0.0": json.RawMessage(`{}`),
+				"2.0.0": json.RawMessage(`{}`),
+			},
+			Attachments: map[string]Attachment{
+				"pkg-1.0.0.tgz": {Data: base64.StdEncoding.EncodeToString([]byte("good"))},
+				"pkg-2.0.0.tgz": {Data: "!!!not-base64!!!"},
+			},
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPut, "/pkg", bytes.NewReader(body))
+		registrytest.ExpectStatus(t, env.Do(repo, req), http.StatusBadRequest)
+		if got := env.Files.All(); len(got) != 0 {
+			t.Fatalf("expected no files to be stored, got %+v", got)
+		}
+	})
+
+	t.Run("storage failure returns 500", func(t *testing.T) {
+		env, repo := registrytest.New(t, domain.FormatNPM), registrytest.Local()
+		st := failingStorage{Storage: env.Storage, putErr: errors.New("disk full")}
+		env.Router = NewNPMProtocol(env.Packages, env.Files, st, env.Cache).MountRoutes()
+
+		rec := env.Do(repo, publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content"))
+		registrytest.ExpectStatus(t, rec, http.StatusInternalServerError)
+		if got := env.Files.All(); len(got) != 0 {
+			t.Fatalf("expected no file record on storage error, got %+v", got)
+		}
+	})
+
+	t.Run("database failure returns 500", func(t *testing.T) {
+		env, repo := newEnv(t), registrytest.Local()
+		env.Files.CreateErr = errors.New("database unavailable")
+
+		rec := env.Do(repo, publishRequest(t, "/pkg", "pkg", "1.0.0", "pkg-1.0.0.tgz", "content"))
+		registrytest.ExpectStatus(t, rec, http.StatusInternalServerError)
+	})
 }

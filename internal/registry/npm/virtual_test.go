@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"valisgo/internal/domain"
 	"valisgo/internal/testutil/registrytest"
 )
 
@@ -77,10 +78,8 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 	})
 
 	t.Run("package without files does not hide the public one", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPut, "/express", strings.NewReader(`{"name":"express"}`))
-		registrytest.ExpectStatus(t, env.Do(local, req), http.StatusCreated)
-		if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("express", local.ID); pkg == nil {
-			t.Fatal("expected an empty package record")
+		if err := env.Packages.Create(&domain.Package{Name: "express", NormalizedName: "express", RepositoryID: local.ID}); err != nil {
+			t.Fatal(err)
 		}
 		if all, _ := versions(t, "/express"); !slices.Equal(all, []string{"9.9.9"}) {
 			t.Errorf("got versions %v, want 9.9.9", all)
