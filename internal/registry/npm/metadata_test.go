@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -44,9 +45,17 @@ func TestProxyMetadataErrors(t *testing.T) {
 }
 
 func TestVirtualMetadataProxyErrors(t *testing.T) {
-	healthy := registrytest.StaticUpstream(t, map[string]string{
-		"/partial":     `{"name":"partial","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":"partial","version":"1.0.0","dist":{"tarball":"http://upstream/partial/-/partial-1.0.0.tgz"}}}}`,
-		"/only-second": `{"name":"only-second","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":"only-second","version":"1.0.0","dist":{"tarball":"http://upstream/only-second/-/only-second-1.0.0.tgz"}}}}`,
+	healthy := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/partial":
+			fmt.Fprintf(w, `{"name":"partial","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":"partial","version":"1.0.0","dist":{"tarball":"http://%s/partial/-/partial-1.0.0.tgz"}}}}`, r.Host)
+		case "/only-second":
+			fmt.Fprintf(w, `{"name":"only-second","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":"only-second","version":"1.0.0","dist":{"tarball":"http://%s/only-second/-/only-second-1.0.0.tgz"}}}}`, r.Host)
+		case "/only-second/-/only-second-1.0.0.tgz":
+			w.Write([]byte("tgz"))
+		default:
+			http.NotFound(w, r)
+		}
 	})
 	down := registrytest.NewUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upstream down", http.StatusInternalServerError)
@@ -79,6 +88,8 @@ func TestVirtualMetadataProxyErrors(t *testing.T) {
 		if _, ok := meta.Versions["1.0.0"]; !ok {
 			t.Fatalf("expected version 1.0.0, got %+v", meta.Versions)
 		}
+		env.Get(virtual, "/only-second/-/only-second-1.0.0.tgz").ExpectResponse(t, http.StatusOK, "tgz")
 		env.Get(virtual, "/nowhere").ExpectStatus(t, http.StatusNotFound)
+		env.Get(virtual, "/nowhere/-/nowhere-1.0.0.tgz").ExpectStatus(t, http.StatusNotFound)
 	})
 }
