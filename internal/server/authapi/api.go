@@ -4,9 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"valisgo/internal/auth"
 
@@ -15,23 +15,15 @@ import (
 
 const defaultReturnTo = "/browse"
 
-// sanitizeReturnTo allows only relative local paths (starting with a single "/").
-// Any external URL, protocol-relative URL, backslash path, or control character
-// falls back to defaultReturnTo.
+// sanitizeReturnTo returns raw if it is a path on this host, or else
+// defaultReturnTo.
 func sanitizeReturnTo(raw string) string {
-	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, `/\`) {
-		return defaultReturnTo
-	}
-	if strings.ContainsRune(raw, '\\') {
-		return defaultReturnTo
-	}
-	for i := 0; i < len(raw); i++ {
-		if raw[i] < 0x20 || raw[i] == 0x7f {
-			return defaultReturnTo
-		}
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+	switch {
+	case !strings.HasPrefix(raw, "/"),
+		strings.HasPrefix(raw, "//"), // browsers read this as an external host
+		strings.HasPrefix(raw, `/\`), // same; covered below, but CodeQL looks for it
+		strings.Contains(raw, `\`),
+		strings.ContainsFunc(raw, unicode.IsControl):
 		return defaultReturnTo
 	}
 	return raw
