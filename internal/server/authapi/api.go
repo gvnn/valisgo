@@ -152,6 +152,8 @@ func (a *API) handleCallback(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		MaxAge:   -1,
+		Secure:   isSecure(r),
+		SameSite: http.SameSiteLaxMode,
 	})
 
 	returnTo := defaultReturnTo
@@ -166,6 +168,8 @@ func (a *API) handleCallback(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		MaxAge:   -1,
+		Secure:   isSecure(r),
+		SameSite: http.SameSiteLaxMode,
 	})
 
 	http.Redirect(w, r, returnTo, http.StatusFound)
