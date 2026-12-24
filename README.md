@@ -29,7 +29,7 @@ Here is a comparison of protocols currently supported by Valisgo compared to Nex
 
 ## Prerequisites
 
-- **Go**: `1.26.x`
+- **Go**: `1.27.x`
 - **[Atlas](https://atlasgo.io/)**: For managing database migrations
 - **Docker**: For running PostgreSQL locally
 
