@@ -24,7 +24,7 @@ func TestProxyMetadata(t *testing.T) {
 	env.Repo.UpstreamURL = upstream.URL
 
 	rec := env.Get(env.Repo, "/is-odd")
-	registrytest.ExpectStatus(t, rec, http.StatusOK)
+	rec.ExpectStatus(t, http.StatusOK)
 
 	var meta map[string]interface{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {

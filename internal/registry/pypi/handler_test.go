@@ -21,7 +21,7 @@ func upload(t *testing.T, env *testutil.DBEnv, name, version, filename string) {
 	t.Helper()
 	fields := map[string]string{":action": "file_upload", "name": name, "version": version}
 	req := registrytest.MultipartRequest(t, "/", fields, "content", filename, "dummy content")
-	registrytest.ExpectStatus(t, env.Do(env.Repo, req), http.StatusOK)
+	env.Do(env.Repo, req).ExpectStatus(t, http.StatusOK)
 }
 
 // expectJSON requests path as JSON and checks that the body has every fragment.
@@ -30,7 +30,7 @@ func expectJSON(t *testing.T, env *testutil.DBEnv, path, accept string, fragment
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("Accept", accept)
 	rec := env.Do(env.Repo, req)
-	registrytest.ExpectStatus(t, rec, http.StatusOK)
+	rec.ExpectStatus(t, http.StatusOK)
 	for _, want := range fragments {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("missing %s in json response: %s", want, rec.Body.String())
@@ -41,7 +41,7 @@ func expectJSON(t *testing.T, env *testutil.DBEnv, path, accept string, fragment
 func TestSimplePackageMetadata(t *testing.T) {
 	env := newDBEnv(t)
 	rec := env.Get(env.Repo, "/simple/")
-	registrytest.ExpectStatus(t, rec, http.StatusOK)
+	rec.ExpectStatus(t, http.StatusOK)
 	if !strings.Contains(rec.Body.String(), "test-repo index") {
 		t.Errorf("unexpected body: %q", rec.Body.String())
 	}
@@ -50,13 +50,13 @@ func TestSimplePackageMetadata(t *testing.T) {
 func TestUploadAndDownload(t *testing.T) {
 	env := newDBEnv(t)
 	upload(t, env, "requests", "2.31.0", "requests-2.31.0-py3-none-any.whl")
-	registrytest.ExpectResponse(t, env.Get(env.Repo, "/packages/requests-2.31.0-py3-none-any.whl"), http.StatusOK, "dummy content")
+	env.Get(env.Repo, "/packages/requests-2.31.0-py3-none-any.whl").ExpectResponse(t, http.StatusOK, "dummy content")
 }
 
 func TestUnknownRouteReturns404(t *testing.T) {
 	env := registrytest.New(t, domain.FormatPyPI)
 	env.Router = pypi.NewPyPIProtocol(env.Packages, env.Files, env.Storage, env.Cache).MountRoutes()
-	registrytest.ExpectStatus(t, env.Get(registrytest.Local(), "/nonexistent"), http.StatusNotFound)
+	env.Get(registrytest.Local(), "/nonexistent").ExpectStatus(t, http.StatusNotFound)
 }
 
 func TestSimpleIndexJSON(t *testing.T) {

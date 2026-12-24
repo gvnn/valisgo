@@ -1,11 +1,9 @@
 package npm
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -30,17 +28,10 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 	env, local := newEnv(t), registrytest.Local()
 	// The proxy comes first: private packages must win whatever the priority.
 	virtual := registrytest.Virtual(registrytest.Proxy(public.URL), local)
-	get := func(path string) *httptest.ResponseRecorder { return env.Get(virtual, path) }
+	get := func(path string) *registrytest.Response { return env.Get(virtual, path) }
 	versions := func(t *testing.T, path string) (all []string, latest string) {
 		t.Helper()
-		rec := get(path)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s: expected 200, got %d: %s", path, rec.Code, rec.Body.String())
-		}
-		var meta PackageMetadata
-		if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
-			t.Fatal(err)
-		}
+		meta := registrytest.DecodeJSON[PackageMetadata](t, get(path))
 		for v := range meta.Versions {
 			all = append(all, v)
 		}
@@ -48,7 +39,7 @@ func TestPublicPackageCannotOverridePrivatePackage(t *testing.T) {
 	}
 	for _, name := range []string{"@acme/lib", "acme-lib"} {
 		base := name[strings.LastIndex(name, "/")+1:]
-		registrytest.ExpectStatus(t, env.Do(local, publishRequest(t, "/"+name, name, "1.0.0", name+"-1.0.0.tgz", "private")), http.StatusCreated)
+		env.Do(local, publishRequest(t, "/"+name, name, "1.0.0", name+"-1.0.0.tgz", "private")).ExpectStatus(t, http.StatusCreated)
 
 		t.Run("private "+name, func(t *testing.T) {
 			public.TakeRequests()

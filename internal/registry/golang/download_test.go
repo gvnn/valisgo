@@ -59,8 +59,8 @@ func TestProxyDownloadCachesPerModule(t *testing.T) {
 		})
 	}
 
-	assertBlob(t, env, "11/example.com/a/v1.0.0.zip", "zip of a")
-	assertBlob(t, env, "11/example.com/b/v1.0.0.zip", "zip of b")
+	env.ExpectBlob(t, "11/example.com/a/v1.0.0.zip", "zip of a")
+	env.ExpectBlob(t, "11/example.com/b/v1.0.0.zip", "zip of b")
 	files := env.Files.All()
 	if len(files) != 3 {
 		t.Fatalf("expected 3 cached files, got %d", len(files))

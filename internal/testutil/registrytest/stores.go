@@ -1,11 +1,17 @@
 package registrytest
 
 import (
+	"context"
 	"errors"
+	"io"
 	"slices"
 	"sync"
+	"testing"
 
 	"valisgo/internal/domain"
+	"valisgo/internal/storage"
+
+	"gocloud.dev/blob"
 )
 
 var errDuplicateKey = errors.New("duplicate key value violates unique constraint")
@@ -19,6 +25,13 @@ type PackageStore struct {
 
 	mu   sync.Mutex
 	pkgs []*domain.Package
+}
+
+// All returns every package in the order of creation.
+func (s *PackageStore) All() []*domain.Package {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.pkgs)
 }
 
 func (s *PackageStore) find(match func(*domain.Package) bool) *domain.Package {
@@ -122,4 +135,35 @@ func (s *FileStore) Create(file *domain.PackageFile) error {
 	file.ID = uint(len(s.files) + 1)
 	s.files = append(s.files, file)
 	return nil
+}
+
+// Storage keeps blobs in a temporary directory. Set PutErr only while no
+// request is running.
+type Storage struct {
+	storage.Storage
+	PutErr error // returned by Put if set
+
+	bucket *blob.Bucket
+}
+
+func (s *Storage) Put(ctx context.Context, key string, data io.Reader) error {
+	if s.PutErr != nil {
+		return s.PutErr
+	}
+	return s.Storage.Put(ctx, key, data)
+}
+
+func (s *Storage) keys(t testing.TB) []string {
+	t.Helper()
+	var keys []string
+	for it := s.bucket.List(nil); ; {
+		obj, err := it.Next(context.Background())
+		if errors.Is(err, io.EOF) {
+			return keys
+		}
+		if err != nil {
+			t.Fatalf("failed to list blobs: %v", err)
+		}
+		keys = append(keys, obj.Key)
+	}
 }
