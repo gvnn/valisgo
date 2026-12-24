@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"valisgo/internal/domain"
+	"valisgo/internal/proxy"
 )
 
 var (
@@ -45,13 +46,18 @@ func (p *NPMProtocol) handleMetadata(w http.ResponseWriter, req *http.Request) {
 		slog.Error("Failed to fetch package metadata", "error", err, "package", pkgName, "repository", repo.Name)
 	}
 
-	if err != nil && errors.Is(err, errInvalidPackageName) {
+	if errors.Is(err, errInvalidPackageName) {
 		http.Error(w, `{"error": "invalid package name"}`, http.StatusBadRequest)
 		return
 	}
 
-	if err != nil && errors.Is(err, errNotFound) {
+	if errors.Is(err, errNotFound) {
 		http.Error(w, `{"error": "not found"}`, http.StatusNotFound)
+		return
+	}
+
+	if errors.Is(err, errBadGateway) {
+		http.Error(w, `{"error": "bad gateway"}`, http.StatusBadGateway)
 		return
 	}
 
@@ -76,13 +82,17 @@ func (p *NPMProtocol) fetchUpstreamMetadata(ctx context.Context, repo *domain.Re
 
 	content, err := p.cacheService.FetchMetadata(ctx, cacheKey, upstreamURL, headers)
 	if err != nil {
+		if proxy.IsUpstreamNotFound(err) {
+			return nil, "", errNotFound
+		}
 		slog.Error("Failed to fetch upstream metadata", "error", err, "upstreamURL", upstreamURL)
 		return nil, "", errBadGateway
 	}
 
 	var meta map[string]interface{}
-	if err := json.Unmarshal(content, &meta); err != nil {
-		return nil, "", fmt.Errorf("bad upstream json")
+	if err := json.Unmarshal(content, &meta); err != nil || meta == nil {
+		slog.Error("Failed to unmarshal upstream metadata", "error", err, "upstreamURL", upstreamURL)
+		return nil, "", errBadGateway
 	}
 
 	return meta, upstreamURL, nil
@@ -195,6 +205,10 @@ func (p *NPMProtocol) localMetadata(req *http.Request, reg *domain.Registry, rep
 }
 
 func (p *NPMProtocol) virtualMetadata(req *http.Request, reg *domain.Registry, repo *domain.Repository, pkgName string) ([]byte, error) {
+	if !isValidPackageName(pkgName) {
+		return nil, errInvalidPackageName
+	}
+
 	members, err := p.artifacts.MembersFor(repo, pkgName)
 	if err != nil {
 		return nil, err
@@ -211,19 +225,21 @@ func (p *NPMProtocol) virtualMetadata(req *http.Request, reg *domain.Registry, r
 			content, err = p.proxyMetadata(req, reg, &member.MemberRepo, pkgName)
 		} else {
 			content, err = p.localMetadata(req, reg, &member.MemberRepo, pkgName)
-			if err != nil && !errors.Is(err, errNotFound) {
-				// Leaving out a local member could expose public versions.
-				return nil, err
-			}
 		}
 
-		if err == nil {
-			var meta map[string]interface{}
-			if err := json.Unmarshal(content, &meta); err == nil {
-				found = true
-				mergedMeta = mergeMetadata(mergedMeta, meta)
-			}
+		if errors.Is(err, errNotFound) {
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+
+		var meta map[string]interface{}
+		if err := json.Unmarshal(content, &meta); err != nil {
+			return nil, err
+		}
+		found = true
+		mergedMeta = mergeMetadata(mergedMeta, meta)
 	}
 
 	if !found {
