@@ -29,6 +29,9 @@ func TestSanitizeReturnTo(t *testing.T) {
 		{name: "javascript scheme", in: "javascript:alert(1)", want: "/browse"},
 		{name: "bare hostname", in: "evil.example/browse", want: "/browse"},
 		{name: "leading space", in: " /browse", want: "/browse"},
+		{name: "root", in: "/", want: "/"},
+		{name: "url in query", in: "/browse?next=https://a.example//b", want: "/browse?next=https://a.example//b"},
+		{name: "control character in fragment", in: "/browse#a\x7fb", want: "/browse"},
 		{name: "crlf injection", in: "/browse\r\nLocation: https://evil.example", want: "/browse"},
 	}
 
