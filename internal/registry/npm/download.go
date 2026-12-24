@@ -104,7 +104,7 @@ func (p *NPMProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, re
 
 	upstreamURL, err := p.resolveUpstreamTarballURL(req.Context(), repo, pkgName, filename)
 	if err != nil {
-		if errors.Is(err, errUpstreamTarballNotFound) {
+		if errors.Is(err, errUpstreamTarballNotFound) || errors.Is(err, errNotFound) {
 			http.Error(w, "file not found upstream", http.StatusNotFound)
 			return
 		}
