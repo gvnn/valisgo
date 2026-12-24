@@ -101,7 +101,7 @@ func (p *PyPIProtocol) proxyDownload(w http.ResponseWriter, req *http.Request, r
 	normalized := NormalizeName(pkgName)
 	upstreamURL, err := p.resolveUpstreamFileURL(req.Context(), repo, normalized, filename)
 	if err != nil {
-		if errors.Is(err, errUpstreamFileNotFound) {
+		if errors.Is(err, errUpstreamFileNotFound) || errors.Is(err, errPackageNotFound) {
 			http.Error(w, "file not found upstream", http.StatusNotFound)
 			return
 		}
