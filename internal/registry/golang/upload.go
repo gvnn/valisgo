@@ -16,12 +16,7 @@ import (
 func (p *GoProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	repo := domain.RepositoryFromContext(req.Context())
 
-	if repo.Type == domain.RepositoryTypeVirtual {
-		http.Error(w, "cannot upload to virtual repository", http.StatusBadRequest)
-		return
-	}
-	if repo.Type == domain.RepositoryTypeProxy {
-		http.Error(w, "cannot upload to proxy repository", http.StatusBadRequest)
+	if registry.RejectNonLocalUpload(w, repo) {
 		return
 	}
 

@@ -1,10 +1,26 @@
 package registry
 
 import (
+	"fmt"
 	"net/http"
 
+	"valisgo/internal/domain"
 	"valisgo/internal/proxy"
 )
+
+// RejectNonLocalUpload writes a 400 response and returns true if repo is not a
+// local repository.
+func RejectNonLocalUpload(w http.ResponseWriter, repo *domain.Repository) bool {
+	if repo.Type == domain.RepositoryTypeLocal {
+		return false
+	}
+	msg := "cannot upload to non-local repository"
+	if repo.Type != "" {
+		msg = fmt.Sprintf("cannot upload to %s repository", repo.Type)
+	}
+	http.Error(w, msg, http.StatusBadRequest)
+	return true
+}
 
 // HandleInternalError checks if the error is not nil, writes a 500 response, and returns true.
 // It simplifies repetitive error checking in protocol handlers.

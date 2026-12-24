@@ -1,6 +1,8 @@
 package golang
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,6 +76,41 @@ func TestHandleUploadValidatesTarget(t *testing.T) {
 				t.Errorf("expected %d, got %d: %s", tc.want, rec.Code, rec.Body.String())
 			}
 			assertBlob(t, env, "10/example.com/victim/v1.0.0.zip", "original")
+		})
+	}
+}
+
+func TestHandleUploadRejectsNonLocalRepositories(t *testing.T) {
+	// Confirm the upload request itself is valid on a local repository.
+	env := newEnv(t)
+	registrytest.ExpectStatus(t, upload(env, "/example.com/pkg/@v/v1.0.0.zip", "content"), http.StatusCreated)
+
+	repos := []*domain.Repository{
+		registrytest.Proxy("http://upstream.example"),
+		registrytest.Virtual(registrytest.Local()),
+		{ID: 13, Name: "other", Type: "hosted"},
+	}
+
+	for _, repo := range repos {
+		t.Run(string(repo.Type), func(t *testing.T) {
+			env := newEnv(t)
+			req := httptest.NewRequest(http.MethodPut, "/example.com/pkg/@v/v1.0.0.zip", strings.NewReader("content"))
+			rec := env.Do(repo, req)
+			registrytest.ExpectStatus(t, rec, http.StatusBadRequest)
+			wantMsg := fmt.Sprintf("cannot upload to %s repository", repo.Type)
+			if got := strings.TrimSpace(rec.Body.String()); got != wantMsg {
+				t.Fatalf("body = %q, want %q", got, wantMsg)
+			}
+			if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("example.com/pkg", repo.ID); pkg != nil {
+				t.Fatalf("expected no package record, got %+v", pkg)
+			}
+			if files := env.Files.All(); len(files) != 0 {
+				t.Fatalf("expected no file records, got %+v", files)
+			}
+			if rc, err := env.Storage.Get(context.Background(), fmt.Sprintf("%d/example.com/pkg/v1.0.0.zip", repo.ID)); err == nil {
+				rc.Close()
+				t.Fatal("expected no blob to be stored")
+			}
 		})
 	}
 }

@@ -18,8 +18,7 @@ func (p *NPMProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	repo := domain.RepositoryFromContext(req.Context())
 	slog.Info("Handling NPM package upload", "repository", repo.Name)
 
-	if repo.Type == domain.RepositoryTypeVirtual {
-		http.Error(w, "cannot upload to virtual repository", http.StatusBadRequest)
+	if registry.RejectNonLocalUpload(w, repo) {
 		return
 	}
 

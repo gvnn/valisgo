@@ -1,8 +1,11 @@
 package pypi
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"valisgo/internal/domain"
@@ -99,6 +102,40 @@ func TestValidateFilename(t *testing.T) {
 		t.Run(tc.filename, func(t *testing.T) {
 			if got := validateFilename(tc.filename, NormalizeName(tc.name), tc.version); !errors.Is(got, tc.want) {
 				t.Errorf("validateFilename(%q, %q, %q) = %v, want %v", tc.filename, tc.name, tc.version, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHandleUploadRejectsNonLocalRepositories(t *testing.T) {
+	// Confirm the upload request itself is valid on a local repository.
+	env := newEnv(t)
+	registrytest.ExpectStatus(t, env.Do(registrytest.Local(), uploadRequest(t, "pkg", "1.0.0", "pkg-1.0.0.tar.gz", "content")), http.StatusOK)
+
+	repos := []*domain.Repository{
+		registrytest.Proxy("http://upstream.example"),
+		registrytest.Virtual(registrytest.Local()),
+		{ID: 13, Name: "other", Type: "hosted"},
+	}
+
+	for _, repo := range repos {
+		t.Run(string(repo.Type), func(t *testing.T) {
+			env := newEnv(t)
+			rec := env.Do(repo, uploadRequest(t, "pkg", "1.0.0", "pkg-1.0.0.tar.gz", "content"))
+			registrytest.ExpectStatus(t, rec, http.StatusBadRequest)
+			wantMsg := fmt.Sprintf("cannot upload to %s repository", repo.Type)
+			if got := strings.TrimSpace(rec.Body.String()); got != wantMsg {
+				t.Fatalf("body = %q, want %q", got, wantMsg)
+			}
+			if pkg, _ := env.Packages.GetByNormalizedNameAndRepository("pkg", repo.ID); pkg != nil {
+				t.Fatalf("expected no package record, got %+v", pkg)
+			}
+			if files := env.Files.All(); len(files) != 0 {
+				t.Fatalf("expected no file records, got %+v", files)
+			}
+			if rc, err := env.Storage.Get(context.Background(), fmt.Sprintf("%d/pkg-1.0.0.tar.gz", repo.ID)); err == nil {
+				rc.Close()
+				t.Fatal("expected no blob to be stored")
 			}
 		})
 	}

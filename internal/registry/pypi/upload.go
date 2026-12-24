@@ -31,9 +31,8 @@ func (p *PyPIProtocol) handleUpload(w http.ResponseWriter, req *http.Request) {
 	repo := domain.RepositoryFromContext(req.Context())
 	slog.Info("Handling PyPI package upload", "repository", repo.Name)
 
-	if repo.Type == domain.RepositoryTypeVirtual {
-		slog.Warn("Attempted upload to virtual repository")
-		http.Error(w, "cannot upload to virtual repository", http.StatusBadRequest)
+	if registry.RejectNonLocalUpload(w, repo) {
+		slog.Warn("Attempted upload to non-local repository", "repository", repo.Name, "type", repo.Type)
 		return
 	}
 
