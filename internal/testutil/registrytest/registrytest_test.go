@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"runtime"
 	"strings"
@@ -137,94 +136,4 @@ func TestStoragePutErr(t *testing.T) {
 		t.Errorf("got %v, want %v", err, env.Storage.PutErr)
 	}
 	env.ExpectNothingStored(t)
-}
-
-func TestDoNamesRequest(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusTeapot)
-		w.Write([]byte("body"))
-	})
-	rec := Do(handler, httptest.NewRequest(http.MethodPost, "/registries", nil))
-	if got, want := rec.String(), `POST /registries: got 418 "body"`; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestRegistryStore(t *testing.T) {
-	s := &RegistryStore{}
-	if got, err := s.All(); err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("empty All() = (%#v, %v), want non-nil empty slice", got, err)
-	}
-
-	reg := &domain.Registry{Name: "r1"}
-	if err := s.Create(reg); err != nil {
-		t.Fatal(err)
-	}
-	if reg.ID != 1 || reg.Format != domain.FormatFile {
-		t.Fatalf("unexpected defaults: %+v", reg)
-	}
-	if err := s.Create(&domain.Registry{Name: "r1"}); !errors.Is(err, errDuplicateKey) {
-		t.Errorf("duplicate Create: got %v, want errDuplicateKey", err)
-	}
-	if got, err := s.GetByName("r1"); err != nil || got != reg {
-		t.Errorf("GetByName(r1) = (%+v, %v), want %+v", got, err, reg)
-	}
-	if got, err := s.GetByName("missing"); err != nil || got != nil {
-		t.Errorf("GetByName(missing) = (%+v, %v), want nil", got, err)
-	}
-
-	dbErr := errors.New("db down")
-	s.AllErr, s.GetErr, s.CreateErr = dbErr, dbErr, dbErr
-	if _, err := s.All(); !errors.Is(err, dbErr) {
-		t.Errorf("All: got %v, want %v", err, dbErr)
-	}
-	if _, err := s.GetByName("r1"); !errors.Is(err, dbErr) {
-		t.Errorf("GetByName: got %v, want %v", err, dbErr)
-	}
-	if err := s.Create(&domain.Registry{Name: "r2"}); !errors.Is(err, dbErr) {
-		t.Errorf("Create: got %v, want %v", err, dbErr)
-	}
-}
-
-func TestRepositoryStore(t *testing.T) {
-	s := &RepositoryStore{}
-	if got, err := s.All(); err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("empty All() = (%#v, %v), want non-nil empty slice", got, err)
-	}
-	if got, err := s.ListByRegistryID(1); err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("empty ListByRegistryID(1) = (%#v, %v), want non-nil empty slice", got, err)
-	}
-
-	repo1 := &domain.Repository{Name: "local", RegistryID: 1}
-	repo2 := &domain.Repository{Name: "local", RegistryID: 2, Type: domain.RepositoryTypeProxy}
-	if err := s.Create(repo1); err != nil {
-		t.Fatal(err)
-	}
-	if repo1.ID != 1 || repo1.Type != domain.RepositoryTypeLocal {
-		t.Fatalf("unexpected defaults: %+v", repo1)
-	}
-	if err := s.Create(repo2); err != nil {
-		t.Fatalf("same name in another registry should succeed: %v", err)
-	}
-	if err := s.Create(&domain.Repository{Name: "local", RegistryID: 1}); !errors.Is(err, errDuplicateKey) {
-		t.Errorf("duplicate Create: got %v, want errDuplicateKey", err)
-	}
-	if got, err := s.ListByRegistryID(1); err != nil || len(got) != 1 || got[0] != repo1 {
-		t.Errorf("ListByRegistryID(1) = (%+v, %v), want [%+v]", got, err, repo1)
-	}
-
-	dbErr := errors.New("db down")
-	s.AllErr, s.GetErr, s.ListErr, s.CreateErr = dbErr, dbErr, dbErr, dbErr
-	if _, err := s.All(); !errors.Is(err, dbErr) {
-		t.Errorf("All: got %v, want %v", err, dbErr)
-	}
-	if _, err := s.GetByNameAndRegistryID("local", 1); !errors.Is(err, dbErr) {
-		t.Errorf("GetByNameAndRegistryID: got %v, want %v", err, dbErr)
-	}
-	if _, err := s.ListByRegistryID(1); !errors.Is(err, dbErr) {
-		t.Errorf("ListByRegistryID: got %v, want %v", err, dbErr)
-	}
-	if err := s.Create(&domain.Repository{Name: "other", RegistryID: 1}); !errors.Is(err, dbErr) {
-		t.Errorf("Create: got %v, want %v", err, dbErr)
-	}
 }

@@ -15,25 +15,6 @@ type Response struct {
 	request string
 }
 
-func requestURI(req *http.Request) string {
-	if req.RequestURI != "" {
-		return req.RequestURI
-	}
-	// http.NewRequest leaves RequestURI empty, unlike httptest.NewRequest.
-	return req.URL.RequestURI()
-}
-
-// Do runs req against handler and returns a Response that names the request in
-// failure messages.
-func Do(handler http.Handler, req *http.Request) *Response {
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	return &Response{
-		ResponseRecorder: rec,
-		request:          fmt.Sprintf("%s %s", req.Method, requestURI(req)),
-	}
-}
-
 // String describes the request and the response, for use in failure messages:
 //
 //	t.Errorf("%s, want a private file", rec)

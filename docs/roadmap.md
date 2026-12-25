@@ -46,7 +46,7 @@ Small, independent fixes that do not need to wait for the storage redesign. Each
 Keep tests trustworthy, runnable without Postgres where possible, and easy to write for upcoming Phase 1 work (focus on catching real bugs and clear failures, not reducing line counts).
 
 - [ ] Harden integration tests so failures cannot slip past CI: remove `,direct` from `GOPROXY` in the Go test, fail on `curl` upload errors (`-f`) with a fresh version per run and an isolated `GOMODCACHE`, add an `/@latest` case for a public untagged module (e.g. `golang.org/x/exp`, whose upstream `/@v/list` is empty) through the virtual repository, and check client errors and assert `201` with unique names in `tests/integration/management_test.go`.
-- [x] Make management API tests easy to write and run without Postgres: add in-memory registry and repository stores with error injection and response helpers so handler tests can cover status codes, lists, and `500` store failures without a live database.
+- [x] Cover the management API's `?registry=` filter, invalid JSON, and `500` database errors, using Postgres tests that roll back their transaction.
 - [ ] Reuse shared in-memory stores in `internal/artifact` tests so they enforce the same unique-index rules and error injection as protocol tests.
 - [x] Test auth failures Dex can't easily produce (expired, badly signed, wrong issuer, failed token exchange) using `go-oidc`'s `oidctest`, replacing the handwritten OIDC servers. Keep Dex for the end-to-end flow, and check there that requests without a token are rejected.
 - [x] Test that the login callback rejects a missing or mismatched `state` (its CSRF protection) and a missing `code`. Only successful logins are covered today.

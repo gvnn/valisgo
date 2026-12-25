@@ -51,9 +51,13 @@ func (c *Client) Do(repo *domain.Repository, req *http.Request) *Response {
 	ctx = context.WithValue(ctx, domain.RepoCtxKey, repo)
 	rec := httptest.NewRecorder()
 	c.Router.ServeHTTP(rec, req.WithContext(ctx))
+	uri := req.RequestURI
+	if uri == "" { // only httptest.NewRequest sets it
+		uri = req.URL.RequestURI()
+	}
 	return &Response{
 		ResponseRecorder: rec,
-		request:          fmt.Sprintf("%s %s (%s repository)", req.Method, requestURI(req), repo.Type),
+		request:          fmt.Sprintf("%s %s (%s repository)", req.Method, uri, repo.Type),
 	}
 }
 
