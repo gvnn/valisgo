@@ -3,6 +3,8 @@ package authapi
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"valisgo/internal/auth"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/oauth2"
 )
 
 const defaultReturnTo = "/browse"
@@ -106,7 +109,13 @@ func (a *API) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 	token, err := a.authenticator.OAuth2Config().Exchange(r.Context(), code)
 	if err != nil {
-		http.Error(w, "Failed to exchange token: "+err.Error(), http.StatusInternalServerError)
+		level := slog.LevelError
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) && re.ErrorCode == "invalid_grant" {
+			level = slog.LevelWarn
+		}
+		slog.Log(r.Context(), level, "Failed to exchange OAuth token", "error", err)
+		http.Error(w, "Failed to exchange token", http.StatusInternalServerError)
 		return
 	}
 
