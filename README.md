@@ -8,24 +8,26 @@ The goal of this project is to provide a free and open-source alternative to Nex
 
 Here is a comparison of protocols currently supported by Valisgo compared to Nexus and JFrog Artifactory, to track what remains to be implemented:
 
-| Protocol / Format | Valisgo |    Nexus     | JFrog |
-| ----------------- | :-----: | :----------: | :---: |
-| Generic (File)    |   ✅    |      ✅      |  ✅   |
-| Go Modules        |   ✅    |      ✅      |  ✅   |
-| npm               |   ✅    |      ✅      |  ✅   |
-| PyPI              |   ✅    |      ✅      |  ✅   |
-| Docker / OCI      |   ❌    |      ✅      |  ✅   |
-| Maven / Gradle    |   ❌    |      ✅      |  ✅   |
-| NuGet             |   ❌    |      ✅      |  ✅   |
-| Helm              |   ❌    |      ✅      |  ✅   |
-| RubyGems          |   ❌    |      ✅      |  ✅   |
-| APT (Debian)      |   ❌    |      ✅      |  ✅   |
-| YUM / RPM         |   ❌    |      ✅      |  ✅   |
-| Conan (C/C++)     |   ❌    |      ✅      |  ✅   |
-| Cargo (Rust)      |   ❌    | _via plugin_ |  ✅   |
-| Composer (PHP)    |   ❌    |      ✅      |  ✅   |
-| Swift             |   ❌    |      ❌      |  ✅   |
-| CocoaPods         |   ❌    |      ✅      |  ✅   |
+| Protocol / Format              | Valisgo |    Nexus     | JFrog |
+| ------------------------------ | :-----: | :----------: | :---: |
+| Generic (File)                 |   ✅    |      ✅      |  ✅   |
+| Go Modules                     |   ✅    |      ✅      |  ✅   |
+| npm                            |   ✅    |      ✅      |  ✅   |
+| PyPI                           |   ✅    |      ✅      |  ✅   |
+| Docker / OCI                   |   ❌    |      ✅      |  ✅   |
+| Maven / Gradle                 |   ❌    |      ✅      |  ✅   |
+| NuGet                          |   ❌    |      ✅      |  ✅   |
+| Helm                           |   ❌    |      ✅      |  ✅   |
+| Terraform / OpenTofu modules   |   ❌    |      ✅      |  ✅   |
+| Terraform / OpenTofu providers |   ❌    |      ✅      |  ✅   |
+| RubyGems                       |   ❌    |      ✅      |  ✅   |
+| APT (Debian)                   |   ❌    |      ✅      |  ✅   |
+| YUM / RPM                      |   ❌    |      ✅      |  ✅   |
+| Conan (C/C++)                  |   ❌    |      ✅      |  ✅   |
+| Cargo (Rust)                   |   ❌    | _via plugin_ |  ✅   |
+| Composer (PHP)                 |   ❌    |      ✅      |  ✅   |
+| Swift                          |   ❌    |      ❌      |  ✅   |
+| CocoaPods                      |   ❌    |      ✅      |  ✅   |
 
 ## Prerequisites
 
