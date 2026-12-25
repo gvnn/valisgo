@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -185,6 +186,7 @@ func TestHandleCallbackRejectsFailedTokenExchange(t *testing.T) {
 		body      string
 		wantBody  string
 		wantLevel string
+		wantLog   string
 	}{
 		{
 			name:      "code rejected",
@@ -192,6 +194,7 @@ func TestHandleCallbackRejectsFailedTokenExchange(t *testing.T) {
 			body:      `{"error":"invalid_grant","error_description":"provider secret detail"}`,
 			wantBody:  "Failed to exchange token\n",
 			wantLevel: "level=WARN",
+			wantLog:   "provider secret detail",
 		},
 		{
 			name:      "provider error",
@@ -199,6 +202,7 @@ func TestHandleCallbackRejectsFailedTokenExchange(t *testing.T) {
 			body:      `{"error":"server_error","error_description":"internal upstream detail"}`,
 			wantBody:  "Failed to exchange token\n",
 			wantLevel: "level=ERROR",
+			wantLog:   "internal upstream detail",
 		},
 		{
 			name:     "already-expired token",
@@ -212,8 +216,13 @@ func TestHandleCallbackRejectsFailedTokenExchange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var logBuf bytes.Buffer
 			origLogger := slog.Default()
+			origWriter, origFlags := log.Writer(), log.Flags()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
-			t.Cleanup(func() { slog.SetDefault(origLogger) })
+			t.Cleanup(func() {
+				slog.SetDefault(origLogger)
+				log.SetOutput(origWriter)
+				log.SetFlags(origFlags)
+			})
 
 			api, oidcSrv := newTestAuthAPI(t)
 			oidcSrv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
@@ -232,6 +241,9 @@ func TestHandleCallbackRejectsFailedTokenExchange(t *testing.T) {
 			}
 			if tc.wantLevel != "" && !strings.Contains(logBuf.String(), tc.wantLevel) {
 				t.Errorf("log = %q, want %q", logBuf.String(), tc.wantLevel)
+			}
+			if !strings.Contains(logBuf.String(), tc.wantLog) {
+				t.Errorf("log = %q, want it to contain %q", logBuf.String(), tc.wantLog)
 			}
 			if c := findCookie(rec.Result().Cookies(), "access_token"); c != nil {
 				t.Errorf("access_token cookie was set to %q", c.Value)
