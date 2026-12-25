@@ -25,7 +25,6 @@ type RegistryStore struct {
 	CreateErr error // returned by Create if set
 
 	mu         sync.Mutex
-	nextID     uint
 	registries []*domain.Registry
 }
 
@@ -56,21 +55,13 @@ func (s *RegistryStore) Create(registry *domain.Registry) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if registry.ID != 0 && slices.ContainsFunc(s.registries, func(r *domain.Registry) bool { return r.ID == registry.ID }) {
-		return errDuplicateKey
-	}
 	if slices.ContainsFunc(s.registries, func(r *domain.Registry) bool { return r.Name == registry.Name }) {
 		return errDuplicateKey
 	}
 	if registry.Format == "" {
 		registry.Format = domain.FormatFile
 	}
-	if registry.ID == 0 {
-		s.nextID++
-		registry.ID = s.nextID
-	} else if registry.ID > s.nextID {
-		s.nextID = registry.ID
-	}
+	registry.ID = uint(len(s.registries) + 1)
 	s.registries = append(s.registries, registry)
 	return nil
 }
@@ -84,9 +75,8 @@ type RepositoryStore struct {
 	ListErr   error // returned by ListByRegistryID if set
 	CreateErr error // returned by Create if set
 
-	mu     sync.Mutex
-	nextID uint
-	repos  []*domain.Repository
+	mu    sync.Mutex
+	repos []*domain.Repository
 }
 
 func (s *RepositoryStore) All() ([]*domain.Repository, error) {
@@ -133,9 +123,6 @@ func (s *RepositoryStore) Create(repo *domain.Repository) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if repo.ID != 0 && slices.ContainsFunc(s.repos, func(r *domain.Repository) bool { return r.ID == repo.ID }) {
-		return errDuplicateKey
-	}
 	if slices.ContainsFunc(s.repos, func(r *domain.Repository) bool {
 		return r.Name == repo.Name && r.RegistryID == repo.RegistryID
 	}) {
@@ -144,12 +131,7 @@ func (s *RepositoryStore) Create(repo *domain.Repository) error {
 	if repo.Type == "" {
 		repo.Type = domain.RepositoryTypeLocal
 	}
-	if repo.ID == 0 {
-		s.nextID++
-		repo.ID = s.nextID
-	} else if repo.ID > s.nextID {
-		s.nextID = repo.ID
-	}
+	repo.ID = uint(len(s.repos) + 1)
 	s.repos = append(s.repos, repo)
 	return nil
 }

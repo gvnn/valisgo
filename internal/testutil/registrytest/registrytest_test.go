@@ -166,22 +166,6 @@ func TestRegistryStore(t *testing.T) {
 	if err := s.Create(&domain.Registry{Name: "r1"}); !errors.Is(err, errDuplicateKey) {
 		t.Errorf("duplicate Create: got %v, want errDuplicateKey", err)
 	}
-
-	explicit := &domain.Registry{ID: 99, Name: "r99"}
-	if err := s.Create(explicit); err != nil {
-		t.Fatalf("explicit ID Create failed: %v", err)
-	}
-	if explicit.ID != 99 {
-		t.Errorf("explicit ID was overwritten: got %d, want 99", explicit.ID)
-	}
-	if err := s.Create(&domain.Registry{ID: 99, Name: "other"}); !errors.Is(err, errDuplicateKey) {
-		t.Errorf("duplicate ID Create: got %v, want errDuplicateKey", err)
-	}
-	auto := &domain.Registry{Name: "r100"}
-	if err := s.Create(auto); err != nil || auto.ID != 100 {
-		t.Errorf("auto ID after explicit 99: got (%d, %v), want 100", auto.ID, err)
-	}
-
 	if got, err := s.GetByName("r1"); err != nil || got != reg {
 		t.Errorf("GetByName(r1) = (%+v, %v), want %+v", got, err, reg)
 	}
@@ -225,20 +209,8 @@ func TestRepositoryStore(t *testing.T) {
 	if err := s.Create(&domain.Repository{Name: "local", RegistryID: 1}); !errors.Is(err, errDuplicateKey) {
 		t.Errorf("duplicate Create: got %v, want errDuplicateKey", err)
 	}
-
-	explicit := &domain.Repository{ID: 50, Name: "custom", RegistryID: 1}
-	if err := s.Create(explicit); err != nil {
-		t.Fatalf("explicit ID Create failed: %v", err)
-	}
-	if explicit.ID != 50 {
-		t.Errorf("explicit ID was overwritten: got %d, want 50", explicit.ID)
-	}
-	if err := s.Create(&domain.Repository{ID: 50, Name: "other", RegistryID: 2}); !errors.Is(err, errDuplicateKey) {
-		t.Errorf("duplicate ID Create: got %v, want errDuplicateKey", err)
-	}
-
-	if got, err := s.ListByRegistryID(1); err != nil || len(got) != 2 || got[0] != repo1 || got[1] != explicit {
-		t.Errorf("ListByRegistryID(1) = (%+v, %v), want [%+v, %+v]", got, err, repo1, explicit)
+	if got, err := s.ListByRegistryID(1); err != nil || len(got) != 1 || got[0] != repo1 {
+		t.Errorf("ListByRegistryID(1) = (%+v, %v), want [%+v]", got, err, repo1)
 	}
 
 	dbErr := errors.New("db down")
