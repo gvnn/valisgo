@@ -251,3 +251,90 @@ func TestHandleCallbackRejectsFailedTokenExchange(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleCallbackRejectsInvalidStateOrMissingCode(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		addCookie bool
+		cookieVal string
+		wantBody  string
+	}{
+		{
+			name:      "missing state cookie",
+			query:     "?state=test-state&code=test-code",
+			addCookie: false,
+			wantBody:  "State cookie missing\n",
+		},
+		{
+			name:      "empty state cookie with missing state query",
+			query:     "?code=test-code",
+			addCookie: true,
+			cookieVal: "",
+			wantBody:  "State cookie missing\n",
+		},
+		{
+			name:      "missing state query",
+			query:     "?code=test-code",
+			addCookie: true,
+			cookieVal: "test-state",
+			wantBody:  "State mismatch\n",
+		},
+		{
+			name:      "empty state query",
+			query:     "?state=&code=test-code",
+			addCookie: true,
+			cookieVal: "test-state",
+			wantBody:  "State mismatch\n",
+		},
+		{
+			name:      "mismatched state",
+			query:     "?state=wrong-state&code=test-code",
+			addCookie: true,
+			cookieVal: "test-state",
+			wantBody:  "State mismatch\n",
+		},
+		{
+			name:      "missing code",
+			query:     "?state=test-state",
+			addCookie: true,
+			cookieVal: "test-state",
+			wantBody:  "Code missing\n",
+		},
+		{
+			name:      "empty code",
+			query:     "?state=test-state&code=",
+			addCookie: true,
+			cookieVal: "test-state",
+			wantBody:  "Code missing\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api, oidcSrv := newTestAuthAPI(t)
+			tokenCalled := false
+			oidcSrv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
+				tokenCalled = true
+				http.Error(w, "unexpected token exchange", http.StatusInternalServerError)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/callback"+tc.query, nil)
+			if tc.addCookie {
+				req.AddCookie(&http.Cookie{Name: "oauth_state", Value: tc.cookieVal})
+			}
+			rec := httptest.NewRecorder()
+			api.MountRoutes().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest || rec.Body.String() != tc.wantBody {
+				t.Errorf("got %d %q, want 400 %q", rec.Code, rec.Body, tc.wantBody)
+			}
+			if tokenCalled {
+				t.Error("token endpoint was called despite invalid callback parameters")
+			}
+			if c := findCookie(rec.Result().Cookies(), "access_token"); c != nil {
+				t.Errorf("access_token cookie was set to %q", c.Value)
+			}
+		})
+	}
+}
