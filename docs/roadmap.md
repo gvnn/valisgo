@@ -140,10 +140,16 @@ Add the remaining major formats in order of demand:
 
 - [ ] **OCI / Docker Registry v2** — container images, OCI Helm charts, and the OCI 1.1 Referrers API (for storing SBOMs, Cosign signatures, and SLSA provenance alongside images).
 - [ ] **Maven / Gradle** — POM/metadata generation, snapshot vs. release handling, proxy & virtual repos.
+- [ ] **Terraform / OpenTofu modules** — module registry protocol with service discovery (`/.well-known/terraform.json`), a rule mapping module namespaces to repositories, and authenticated archive downloads. `local` first, then proxy & virtual repos.
+- [ ] **Terraform / OpenTofu providers** — caching network mirror for public providers (`proxy`), with short-lived signed URLs because Terraform sends no credentials when downloading archives from a mirror. Then private provider publishing (`local`) through the provider registry protocol, with GPG-signed checksums, and virtual repos.
+- [ ] Terraform client access, needed by both formats: serve over HTTPS, which Terraform requires, and add a `valisgo-cli` credentials helper, since the plain-HTTP `valisgo-cli proxy` can't be used.
 - [ ] **NuGet** — v3 service index, symbol packages.
 - [ ] **Cargo** — sparse index protocol.
 - [ ] **Linux OS repositories** — APT (Debian/Ubuntu), YUM/RPM, Alpine APK (pairs directly with OSV OS advisories).
-- [ ] **Additional formats** — classic Helm repositories, RubyGems, Composer, Conan, CocoaPods, Swift.
+- [ ] **Hex** — Erlang, Elixir, and Gleam packages for both Mix and `rebar3`. Pass upstream signatures through in `proxy` repos; sign registry data with a Valisgo key in `local` and virtual repos.
+- [ ] **Hugging Face** — caching proxy for models and datasets.
+- [ ] **Editor extensions** — caching proxy and private publishing for VS Code-compatible extensions, starting with Open VSX.
+- [ ] **Additional formats** — classic Helm repositories, RubyGems, Composer, Conan, CocoaPods, Swift, Conda, Pub (Dart/Flutter), CRAN, Ansible Galaxy.
 
 ---
 
