@@ -91,7 +91,7 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleCallback(w http.ResponseWriter, r *http.Request) {
 	stateCookie, err := r.Cookie("oauth_state")
-	if err != nil {
+	if err != nil || stateCookie.Value == "" {
 		http.Error(w, "State cookie missing", http.StatusBadRequest)
 		return
 	}
