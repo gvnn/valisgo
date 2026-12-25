@@ -23,11 +23,18 @@ Here is a comparison of protocols currently supported by Valisgo compared to Nex
 | RubyGems                       |   ❌    |      ✅      |  ✅   |
 | APT (Debian)                   |   ❌    |      ✅      |  ✅   |
 | YUM / RPM                      |   ❌    |      ✅      |  ✅   |
+| Alpine APK                     |   ❌    |      ✅      |  ✅   |
 | Conan (C/C++)                  |   ❌    |      ✅      |  ✅   |
-| Cargo (Rust)                   |   ❌    | _via plugin_ |  ✅   |
+| Cargo (Rust)                   |   ❌    |      ✅      |  ✅   |
 | Composer (PHP)                 |   ❌    |      ✅      |  ✅   |
-| Swift                          |   ❌    |      ❌      |  ✅   |
+| Swift                          |   ❌    |      ✅      |  ✅   |
 | CocoaPods                      |   ❌    |      ✅      |  ✅   |
+| Hex (Erlang / Elixir)          |   ❌    |      ❌      |  ✅   |
+| Hugging Face                   |   ❌    | _proxy only_ |  ✅   |
+| Conda                          |   ❌    |      ✅      |  ✅   |
+| Pub (Dart / Flutter)           |   ❌    |      ✅      |  ✅   |
+| CRAN (R)                       |   ❌    |      ✅      |  ✅   |
+| Ansible Galaxy                 |   ❌    |      ✅      |  ✅   |
 
 ## Prerequisites
 
