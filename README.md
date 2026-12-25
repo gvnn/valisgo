@@ -31,6 +31,7 @@ Here is a comparison of protocols currently supported by Valisgo compared to Nex
 | CocoaPods                      |   ❌    |      ✅      |  ✅   |
 | Hex (Erlang / Elixir)          |   ❌    |      ❌      |  ✅   |
 | Hugging Face                   |   ❌    | _proxy only_ |  ✅   |
+| Editor extensions (VS Code)    |   ❌    |      ❌      |  ✅   |
 | Conda                          |   ❌    |      ✅      |  ✅   |
 | Pub (Dart / Flutter)           |   ❌    |      ✅      |  ✅   |
 | CRAN (R)                       |   ❌    |      ✅      |  ✅   |

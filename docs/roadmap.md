@@ -148,6 +148,7 @@ Add the remaining major formats in order of demand:
 - [ ] **Linux OS repositories** — APT (Debian/Ubuntu), YUM/RPM, Alpine APK (pairs directly with OSV OS advisories).
 - [ ] **Hex** — Erlang, Elixir, and Gleam packages for both Mix and `rebar3`. Pass upstream signatures through in `proxy` repos; sign registry data with a Valisgo key in `local` and virtual repos.
 - [ ] **Hugging Face** — caching proxy for models and datasets.
+- [ ] **Editor extensions** — caching proxy and private publishing for VS Code-compatible extensions, starting with Open VSX.
 - [ ] **Additional formats** — classic Helm repositories, RubyGems, Composer, Conan, CocoaPods, Swift, Conda, Pub (Dart/Flutter), CRAN, Ansible Galaxy.
 
 ---
