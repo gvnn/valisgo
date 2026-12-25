@@ -147,6 +147,13 @@ Auth flags are global on the CLI (all have env-var equivalents):
 | `--scopes`    | `OIDC_SCOPES`    | `openid,profile,email,offline_access` | Requested scopes (needs `offline_access` for refresh tokens)       |
 | `--token`     | `VALISGO_TOKEN`  | —                                     | Raw access/ID token; bypasses OIDC login + keyring (useful for CI) |
 
+Login-specific flags:
+
+| Flag             | Env var                      | Default     | Purpose                        |
+| ---------------- | ---------------------------- | ----------- | ------------------------------ |
+| `--port`         | `VALISGO_LOGIN_PORT`         | `8585`      | Local OAuth callback port      |
+| `--bind-address` | `VALISGO_LOGIN_BIND_ADDRESS` | `127.0.0.1` | Local OAuth callback address   |
+
 Proxy-specific flags:
 
 | Flag             | Env var                      | Default            | Purpose                  |
