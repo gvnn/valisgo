@@ -101,6 +101,14 @@ func (a *API) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if e := r.URL.Query().Get("error"); e != "" {
+		slog.WarnContext(r.Context(), "OAuth provider returned an error",
+			"error", e,
+			"description", r.URL.Query().Get("error_description"))
+		http.Error(w, "Login failed", http.StatusBadRequest)
+		return
+	}
+
 	code := r.URL.Query().Get("code")
 	if code == "" {
 		http.Error(w, "Code missing", http.StatusBadRequest)

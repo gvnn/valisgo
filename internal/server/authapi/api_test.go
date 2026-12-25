@@ -338,3 +338,70 @@ func TestHandleCallbackRejectsInvalidStateOrMissingCode(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleCallbackHandlesProviderError(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		wantBody  string
+		wantLog   []string
+		wantNoLog bool
+	}{
+		{
+			name:     "matching state logs error and returns generic 400",
+			query:    "?state=test-state&error=access_denied&error_description=user+cancelled",
+			wantBody: "Login failed\n",
+			wantLog:  []string{"level=WARN", "access_denied", "user cancelled"},
+		},
+		{
+			name:      "mismatched state still rejects with state mismatch",
+			query:     "?state=wrong-state&error=access_denied&error_description=user+cancelled",
+			wantBody:  "State mismatch\n",
+			wantNoLog: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			origLogger := slog.Default()
+			origWriter, origFlags := log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+			t.Cleanup(func() {
+				slog.SetDefault(origLogger)
+				log.SetOutput(origWriter)
+				log.SetFlags(origFlags)
+			})
+
+			api, oidcSrv := newTestAuthAPI(t)
+			tokenCalled := false
+			oidcSrv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
+				tokenCalled = true
+				http.Error(w, "unexpected token exchange", http.StatusInternalServerError)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/callback"+tc.query, nil)
+			req.AddCookie(&http.Cookie{Name: "oauth_state", Value: "test-state"})
+			rec := httptest.NewRecorder()
+			api.MountRoutes().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest || rec.Body.String() != tc.wantBody {
+				t.Errorf("got %d %q, want 400 %q", rec.Code, rec.Body, tc.wantBody)
+			}
+			if tokenCalled {
+				t.Error("token endpoint was called despite provider error")
+			}
+			if c := findCookie(rec.Result().Cookies(), "access_token"); c != nil {
+				t.Errorf("access_token cookie was set to %q", c.Value)
+			}
+			if tc.wantNoLog && logBuf.Len() != 0 {
+				t.Errorf("unexpected log output: %q", logBuf.String())
+			}
+			for _, want := range tc.wantLog {
+				if !strings.Contains(logBuf.String(), want) {
+					t.Errorf("log = %q, want it to contain %q", logBuf.String(), want)
+				}
+			}
+		})
+	}
+}
