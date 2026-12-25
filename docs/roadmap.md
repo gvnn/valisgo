@@ -52,7 +52,7 @@ Keep tests trustworthy, runnable without Postgres where possible, and easy to wr
 - [x] Test that the login callback rejects a missing or mismatched `state` (its CSRF protection) and a missing `code`. Only successful logins are covered today.
 - [ ] Test that `valisgo-cli proxy` adds the right token to forwarded requests, and answers `401` without contacting the server when it cannot get one. Its handler is built inside `Start`, so extract it first.
 - [ ] Add a CI check that fails when the migrations no longer match the Go models, i.e. when Atlas would generate a new one.
-- [ ] Check setup and query errors in `internal/store` Postgres tests so failures report clear messages instead of panicking on nil results, and add tests for the package and package-file stores, including their unique indexes.
+- [ ] Check setup and query errors in `internal/store` Postgres tests so failures report clear messages instead of panicking on nil results, and add tests for `RegistryStore` (`Create`, `GetByName`), `RepositoryStore` (`Create`, `ListByRegistryID`), and the package and package-file stores, including their unique indexes.
 
 ### 2. Artifact Integrity & Storage
 - [ ] Migrate to content-addressed blob storage (`sha256` keys + `Blob` table) with multi-hash tracking (`sha256`, `sha1`, `sha512`, `md5`), writing to a temporary blob and committing in a DB transaction so concurrent uploads cannot overwrite or delete published artifacts either. Include a migration for existing `{repoID}/{path}` blobs and basic GC of unreferenced and abandoned temporary blobs, since repository deletion depends on it.

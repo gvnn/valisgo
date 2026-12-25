@@ -12,6 +12,11 @@ import (
 )
 
 func TestListRegistries(t *testing.T) {
+	t.Run("empty store returns empty json array", func(t *testing.T) {
+		api := newTestAPI(t)
+		api.get("/registries").ExpectResponse(t, http.StatusOK, "[]\n")
+	})
+
 	t.Run("returns seeded registries", func(t *testing.T) {
 		api := newTestAPI(t)
 		api.addRegistry(t, "test-reg", domain.FormatPyPI)
@@ -85,6 +90,14 @@ func TestCreateRegistry(t *testing.T) {
 }
 
 func TestListRepositories(t *testing.T) {
+	t.Run("empty store returns empty json array", func(t *testing.T) {
+		api := newTestAPI(t)
+		api.get("/repositories").ExpectResponse(t, http.StatusOK, "[]\n")
+
+		api.addRegistry(t, "empty-reg", domain.FormatPyPI)
+		api.get("/repositories?registry=empty-reg").ExpectResponse(t, http.StatusOK, "[]\n")
+	})
+
 	t.Run("lists all repositories", func(t *testing.T) {
 		api := newTestAPI(t)
 		reg1 := api.addRegistry(t, "pypi-reg", domain.FormatPyPI)
