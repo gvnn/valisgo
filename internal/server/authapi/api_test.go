@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"valisgo/internal/auth"
+	"valisgo/internal/testutil/authtest"
 )
 
 func TestSanitizeReturnTo(t *testing.T) {
@@ -44,41 +46,29 @@ func TestSanitizeReturnTo(t *testing.T) {
 	}
 }
 
-func newTestAuthAPI(t *testing.T) (*API, func()) {
+// newTestAuthAPI returns an API whose provider accepts any code. Replace the
+// provider's TokenHandler to make the exchange fail.
+func newTestAuthAPI(t *testing.T) (*API, *authtest.Server) {
 	t.Helper()
 
-	var serverURL string
-	oidcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/.well-known/openid-configuration":
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{
-				"issuer": %q,
-				"authorization_endpoint": "%s/auth",
-				"token_endpoint": "%s/token",
-				"jwks_uri": "%s/keys"
-			}`, serverURL, serverURL, serverURL, serverURL)
-		case "/token":
-			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{"access_token":"test-access","id_token":"test-id","token_type":"Bearer","expires_in":3600}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	serverURL = oidcSrv.URL
+	oidcSrv := authtest.NewServer(t)
+	idToken := oidcSrv.SignIDToken(t, nil)
+	oidcSrv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"access_token":"test-access","id_token":%q,"token_type":"Bearer","expires_in":3600}`, idToken)
+	}
 
 	authenticator, err := auth.NewAuthenticator(context.Background(), auth.OIDCConfig{
-		IssuerURL:    serverURL,
+		IssuerURL:    oidcSrv.URL,
 		ClientID:     "valisgo-web",
 		ClientSecret: "secret",
 		RedirectURL:  "http://localhost:8080/callback",
 	})
 	if err != nil {
-		oidcSrv.Close()
 		t.Fatalf("failed to create test authenticator: %v", err)
 	}
 
-	return NewAPI(authenticator), oidcSrv.Close
+	return NewAPI(authenticator), oidcSrv
 }
 
 func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
@@ -91,8 +81,7 @@ func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
 }
 
 func TestHandleLoginSanitizesReturnTo(t *testing.T) {
-	api, cleanup := newTestAuthAPI(t)
-	defer cleanup()
+	api, _ := newTestAuthAPI(t)
 	router := api.MountRoutes()
 
 	tests := []struct {
@@ -127,8 +116,7 @@ func TestHandleLoginSanitizesReturnTo(t *testing.T) {
 }
 
 func TestHandleCallbackSanitizesReturnToCookie(t *testing.T) {
-	api, cleanup := newTestAuthAPI(t)
-	defer cleanup()
+	api, _ := newTestAuthAPI(t)
 	router := api.MountRoutes()
 
 	tests := []struct {
@@ -161,8 +149,7 @@ func TestHandleCallbackSanitizesReturnToCookie(t *testing.T) {
 }
 
 func TestHandleCallbackSetsSecureOnAllCookiesOverHTTPS(t *testing.T) {
-	api, cleanup := newTestAuthAPI(t)
-	defer cleanup()
+	api, _ := newTestAuthAPI(t)
 	router := api.MountRoutes()
 
 	req := httptest.NewRequest(http.MethodGet, "/callback?state=test-state&code=test-code", nil)
@@ -186,5 +173,56 @@ func TestHandleCallbackSetsSecureOnAllCookiesOverHTTPS(t *testing.T) {
 			t.Errorf("cookie %q: Secure=%v HttpOnly=%v SameSite=%v, want Secure=true HttpOnly=true SameSite=Lax",
 				name, c.Secure, c.HttpOnly, c.SameSite)
 		}
+	}
+}
+
+func TestHandleCallbackRejectsFailedTokenExchange(t *testing.T) {
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		wantBody string
+	}{
+		{
+			name:     "code rejected",
+			status:   http.StatusBadRequest,
+			body:     `{"error":"invalid_grant"}`,
+			wantBody: "Failed to exchange token",
+		},
+		{
+			name:     "provider error",
+			status:   http.StatusInternalServerError,
+			body:     `{"error":"server_error"}`,
+			wantBody: "Failed to exchange token",
+		},
+		{
+			name:     "already-expired token",
+			status:   http.StatusOK,
+			body:     `{"access_token":"test-access","token_type":"Bearer","expires_in":-60}`,
+			wantBody: "Received an already-expired token",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api, oidcSrv := newTestAuthAPI(t)
+			oidcSrv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/callback?state=test-state&code=test-code", nil)
+			req.AddCookie(&http.Cookie{Name: "oauth_state", Value: "test-state"})
+			rec := httptest.NewRecorder()
+			api.MountRoutes().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Errorf("got %d %q, want 500 containing %q", rec.Code, rec.Body, tc.wantBody)
+			}
+			if c := findCookie(rec.Result().Cookies(), "access_token"); c != nil {
+				t.Errorf("access_token cookie was set to %q", c.Value)
+			}
+		})
 	}
 }
