@@ -7,34 +7,22 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"valisgo/internal/testutil/authtest"
+
 	"golang.org/x/oauth2"
 )
 
 func TestNewAuthenticatorDefaultsToLoopbackRedirect(t *testing.T) {
-	var serverURL string
-	oidcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/.well-known/openid-configuration" {
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{
-				"issuer": %q,
-				"authorization_endpoint": "%s/auth",
-				"token_endpoint": "%s/token",
-				"jwks_uri": "%s/keys"
-			}`, serverURL, serverURL, serverURL, serverURL)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer oidcSrv.Close()
-	serverURL = oidcSrv.URL
+	oidcSrv := authtest.NewServer(t)
 
 	authenticator, err := NewAuthenticator(context.Background(), OIDCConfig{
-		IssuerURL: serverURL,
+		IssuerURL: oidcSrv.URL,
 		ClientID:  "valisgo-cli",
 	})
 	if err != nil {
@@ -216,41 +204,23 @@ func TestPersistRefreshTokensSerializesFetchAndSave(t *testing.T) {
 }
 
 func TestPersistRefreshTokensWithOIDCTokenRefresh(t *testing.T) {
-	var serverURL string
-	oidcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/.well-known/openid-configuration":
-			fmt.Fprintf(w, `{
-				"issuer": %q,
-				"authorization_endpoint": "%s/auth",
-				"token_endpoint": "%s/token",
-				"jwks_uri": "%s/keys"
-			}`, serverURL, serverURL, serverURL, serverURL)
-		case "/token":
-			if err := r.ParseForm(); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			if got := r.Form.Get("refresh_token"); got != "initial-refresh" {
-				http.Error(w, "unexpected refresh token: "+got, http.StatusBadRequest)
-				return
-			}
-			fmt.Fprint(w, `{
-				"access_token": "new-access",
-				"token_type": "Bearer",
-				"expires_in": 3600,
-				"refresh_token": "rotated-refresh"
-			}`)
-		default:
-			http.NotFound(w, r)
+	oidcSrv := authtest.NewServer(t)
+	oidcSrv.TokenHandler = func(w http.ResponseWriter, r *http.Request) {
+		if got := r.FormValue("refresh_token"); got != "initial-refresh" {
+			http.Error(w, "unexpected refresh token: "+got, http.StatusBadRequest)
+			return
 		}
-	}))
-	defer oidcSrv.Close()
-	serverURL = oidcSrv.URL
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{
+			"access_token": "new-access",
+			"token_type": "Bearer",
+			"expires_in": 3600,
+			"refresh_token": "rotated-refresh"
+		}`)
+	}
 
 	authenticator, err := NewAuthenticator(context.Background(), OIDCConfig{
-		IssuerURL: serverURL,
+		IssuerURL: oidcSrv.URL,
 		ClientID:  "valisgo-cli",
 	})
 	if err != nil {
@@ -280,5 +250,79 @@ func TestPersistRefreshTokensWithOIDCTokenRefresh(t *testing.T) {
 	want := []savedTransition{{previous: "initial-refresh", next: "rotated-refresh"}}
 	if !reflect.DeepEqual(saved, want) {
 		t.Fatalf("saved transitions = %+v, want %+v", saved, want)
+	}
+}
+
+func TestOIDCMiddleware(t *testing.T) {
+	oidcSrv := authtest.NewServer(t)
+	authenticator, err := NewAuthenticator(context.Background(), OIDCConfig{
+		IssuerURL: oidcSrv.URL,
+		ClientID:  "valisgo-cli",
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator failed: %v", err)
+	}
+	middleware := OIDCMiddleware(authenticator.Verifier())
+
+	valid := oidcSrv.SignIDToken(t, nil)
+	expired := oidcSrv.SignIDToken(t, authtest.Claims{"exp": time.Now().Add(-time.Hour).Unix()})
+	wrongIssuer := oidcSrv.SignIDToken(t, authtest.Claims{"iss": "https://other-issuer.example"})
+	untrusted := oidcSrv.SignWithUntrustedKey(t, nil)
+
+	// The signature is well-formed and from the right key, but for other claims.
+	other := oidcSrv.SignIDToken(t, authtest.Claims{"sub": "other-user"})
+	tampered := valid[:strings.LastIndex(valid, ".")] + other[strings.LastIndex(other, "."):]
+
+	tests := []struct {
+		name          string
+		authorization string
+		cookie        string
+		wantErr       string // part of the 401 body; empty if the request is allowed
+	}{
+		{name: "valid bearer token", authorization: "Bearer " + valid},
+		{name: "valid cookie", cookie: valid},
+		{name: "no token", wantErr: "missing token"},
+		{name: "other scheme", authorization: "Basic " + valid, wantErr: "missing token"},
+		{name: "no scheme", authorization: valid, wantErr: "missing token"},
+		{name: "empty bearer token", authorization: "Bearer ", wantErr: "missing token"},
+		{name: "expired bearer token", authorization: "Bearer " + expired, wantErr: "token is expired"},
+		{name: "expired cookie", cookie: expired, wantErr: "token is expired"},
+		{name: "untrusted key", authorization: "Bearer " + untrusted, wantErr: "failed to verify signature"},
+		{name: "tampered signature", authorization: "Bearer " + tampered, wantErr: "failed to verify signature"},
+		{name: "not a JWT", authorization: "Bearer garbage", wantErr: "malformed jwt"},
+		{name: "wrong issuer", authorization: "Bearer " + wrongIssuer, wantErr: "issued by a different provider"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusNoContent)
+			}))
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: "access_token", Value: tc.cookie})
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if tc.wantErr == "" {
+				if !called || rec.Code != http.StatusNoContent {
+					t.Fatalf("got %d %q (handler called: %v), want the request to be allowed", rec.Code, rec.Body, called)
+				}
+				return
+			}
+			if called {
+				t.Error("handler was called for a rejected request")
+			}
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), tc.wantErr) {
+				t.Errorf("got %d %q, want 401 containing %q", rec.Code, rec.Body, tc.wantErr)
+			}
+		})
 	}
 }

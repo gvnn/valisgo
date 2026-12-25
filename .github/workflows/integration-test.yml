@@ -103,6 +103,23 @@ jobs:
           echo "Waiting for Valisgo server to be ready..."
           ./wait-for http://localhost:8080 -t 30 -- echo "Valisgo is up!"
 
+      - name: Check that requests without a token are rejected
+        run: |
+          # Call the server directly, since the CLI proxy adds a token
+          expect() {
+            local got
+            got=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "http://localhost:8080$1")
+            echo "$1: $got"
+            if [[ "$got" != "$2" ]]; then
+              echo "::error::$1 without a token: got '$got', want '$2'"
+              return 1
+            fi
+          }
+
+          expect /manage/registries "401 "
+          expect /registries/mypypi/repositories/myrepo/simple/ "401 "
+          expect /browse "302 http://localhost:8080/login?return_to=%2Fbrowse"
+
       - name: Start CLI Proxy
         run: |
           ./bin/valisgo-cli proxy --port 9000 --upstream http://localhost:8080 &
