@@ -25,14 +25,29 @@ var (
 	loginBindAddr string
 )
 
-func loginRedirectURL(bindAddr, port string) string {
+func loginDefaults() (bindAddr, port string) {
+	bindAddr = os.Getenv("VALISGO_LOGIN_BIND_ADDRESS")
+	if bindAddr == "" {
+		bindAddr = defaultLoginBindAddr
+	}
+	port = os.Getenv("VALISGO_LOGIN_PORT")
+	if port == "" {
+		port = defaultLoginPort
+	}
+	return bindAddr, port
+}
+
+func loginRedirectURL(bindAddr, port string) (string, error) {
 	if bindAddr == "" {
 		bindAddr = defaultLoginBindAddr
 	}
 	if port == "" {
 		port = defaultLoginPort
 	}
-	return fmt.Sprintf("http://%s/callback", net.JoinHostPort(bindAddr, port))
+	if ip := net.ParseIP(bindAddr); ip != nil && ip.IsUnspecified() {
+		return "", fmt.Errorf("--bind-address %s can't be used as a callback URL; use a loopback address such as 127.0.0.1", bindAddr)
+	}
+	return fmt.Sprintf("http://%s/callback", net.JoinHostPort(bindAddr, port)), nil
 }
 
 var loginCmd = &cobra.Command{
@@ -41,11 +56,16 @@ var loginCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
 
+		redirectURL, err := loginRedirectURL(loginBindAddr, loginPort)
+		if err != nil {
+			return err
+		}
+
 		cfg := auth.OIDCConfig{
 			IssuerURL:   oidcIssuer,
 			ClientID:    oidcClientID,
 			Scopes:      strutil.ParseCommaSeparated(oidcScopes),
-			RedirectURL: loginRedirectURL(loginBindAddr, loginPort),
+			RedirectURL: redirectURL,
 		}
 
 		authenticator, err := auth.NewAuthenticator(ctx, cfg)
@@ -71,15 +91,7 @@ var loginCmd = &cobra.Command{
 }
 
 func init() {
-	port := os.Getenv("VALISGO_LOGIN_PORT")
-	if port == "" {
-		port = defaultLoginPort
-	}
-
-	bindAddr := os.Getenv("VALISGO_LOGIN_BIND_ADDRESS")
-	if bindAddr == "" {
-		bindAddr = defaultLoginBindAddr
-	}
+	bindAddr, port := loginDefaults()
 
 	loginCmd.Flags().StringVar(&loginPort, "port", port, "Port to bind the local OAuth callback server (env: VALISGO_LOGIN_PORT)")
 	loginCmd.Flags().StringVar(&loginBindAddr, "bind-address", bindAddr, "Address to bind the local OAuth callback server (env: VALISGO_LOGIN_BIND_ADDRESS)")

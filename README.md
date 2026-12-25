@@ -134,7 +134,7 @@ GOPROXY=http://localhost:9000 go get ...
 valisgo-cli logout
 ```
 
-`login` runs the OAuth2 authorization-code flow: it spins up a short-lived local callback server (`http://127.0.0.1:8585/callback`), opens the browser to the provider, validates a CSRF `state` parameter, exchanges the code for tokens, and stores the **refresh token** in your OS keyring (via `go-keyring`). Only the refresh token is persisted; short-lived access/ID tokens are minted on demand by the proxy.
+`login` runs the OAuth2 authorization-code flow: it spins up a short-lived local callback server (`http://127.0.0.1:8585/callback` by default), opens the browser to the provider, validates a CSRF `state` parameter, exchanges the code for tokens, and stores the **refresh token** in your OS keyring (via `go-keyring`). Only the refresh token is persisted; short-lived access/ID tokens are minted on demand by the proxy.
 
 ### Configuration
 
@@ -153,6 +153,8 @@ Login-specific flags:
 | ---------------- | ---------------------------- | ----------- | ------------------------------ |
 | `--port`         | `VALISGO_LOGIN_PORT`         | `8585`      | Local OAuth callback port      |
 | `--bind-address` | `VALISGO_LOGIN_BIND_ADDRESS` | `127.0.0.1` | Local OAuth callback address   |
+
+The resulting `http://<bind-address>:<port>/callback` must be registered as a redirect URI with your OIDC provider. For the bundled Dex, add it to `configs/dex_config.yaml`.
 
 Proxy-specific flags:
 
