@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -277,24 +280,35 @@ func TestOIDCMiddleware(t *testing.T) {
 		name          string
 		authorization string
 		cookie        string
-		wantErr       string // part of the 401 body; empty if the request is allowed
+		wantBody      string // exact 401 body; empty if the request is allowed
+		wantLog       string // substring expected in the server warn log
 	}{
 		{name: "valid bearer token", authorization: "Bearer " + valid},
 		{name: "valid cookie", cookie: valid},
-		{name: "no token", wantErr: "missing token"},
-		{name: "other scheme", authorization: "Basic " + valid, wantErr: "missing token"},
-		{name: "no scheme", authorization: valid, wantErr: "missing token"},
-		{name: "empty bearer token", authorization: "Bearer ", wantErr: "missing token"},
-		{name: "expired bearer token", authorization: "Bearer " + expired, wantErr: "token is expired"},
-		{name: "expired cookie", cookie: expired, wantErr: "token is expired"},
-		{name: "untrusted key", authorization: "Bearer " + untrusted, wantErr: "failed to verify signature"},
-		{name: "tampered signature", authorization: "Bearer " + tampered, wantErr: "failed to verify signature"},
-		{name: "not a JWT", authorization: "Bearer garbage", wantErr: "malformed jwt"},
-		{name: "wrong issuer", authorization: "Bearer " + wrongIssuer, wantErr: "issued by a different provider"},
+		{name: "no token", wantBody: "Unauthorized: missing token\n"},
+		{name: "other scheme", authorization: "Basic " + valid, wantBody: "Unauthorized: missing token\n"},
+		{name: "no scheme", authorization: valid, wantBody: "Unauthorized: missing token\n"},
+		{name: "empty bearer token", authorization: "Bearer ", wantBody: "Unauthorized: missing token\n"},
+		{name: "expired bearer token", authorization: "Bearer " + expired, wantBody: "Unauthorized: invalid token\n", wantLog: "token is expired"},
+		{name: "expired cookie", cookie: expired, wantBody: "Unauthorized: invalid token\n", wantLog: "token is expired"},
+		{name: "untrusted key", authorization: "Bearer " + untrusted, wantBody: "Unauthorized: invalid token\n", wantLog: "failed to verify signature"},
+		{name: "tampered signature", authorization: "Bearer " + tampered, wantBody: "Unauthorized: invalid token\n", wantLog: "failed to verify signature"},
+		{name: "not a JWT", authorization: "Bearer garbage", wantBody: "Unauthorized: invalid token\n", wantLog: "malformed jwt"},
+		{name: "wrong issuer", authorization: "Bearer " + wrongIssuer, wantBody: "Unauthorized: invalid token\n", wantLog: "issued by a different provider"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			origLogger := slog.Default()
+			origWriter, origFlags := log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+			t.Cleanup(func() {
+				slog.SetDefault(origLogger)
+				log.SetOutput(origWriter)
+				log.SetFlags(origFlags)
+			})
+
 			called := false
 			handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				called = true
@@ -311,7 +325,7 @@ func TestOIDCMiddleware(t *testing.T) {
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 
-			if tc.wantErr == "" {
+			if tc.wantBody == "" {
 				if !called || rec.Code != http.StatusNoContent {
 					t.Fatalf("got %d %q (handler called: %v), want the request to be allowed", rec.Code, rec.Body, called)
 				}
@@ -320,8 +334,18 @@ func TestOIDCMiddleware(t *testing.T) {
 			if called {
 				t.Error("handler was called for a rejected request")
 			}
-			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), tc.wantErr) {
-				t.Errorf("got %d %q, want 401 containing %q", rec.Code, rec.Body, tc.wantErr)
+			if rec.Code != http.StatusUnauthorized || rec.Body.String() != tc.wantBody {
+				t.Errorf("got %d %q, want 401 %q", rec.Code, rec.Body, tc.wantBody)
+			}
+			if tc.wantLog != "" {
+				if !strings.Contains(logBuf.String(), "level=WARN") {
+					t.Errorf("log = %q, want level=WARN", logBuf.String())
+				}
+				if !strings.Contains(logBuf.String(), tc.wantLog) {
+					t.Errorf("log = %q, want it to contain %q", logBuf.String(), tc.wantLog)
+				}
+			} else if logBuf.Len() != 0 {
+				t.Errorf("unexpected log output: %q", logBuf.String())
 			}
 		})
 	}

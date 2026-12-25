@@ -217,7 +217,8 @@ func OIDCMiddleware(verifier *oidc.IDTokenVerifier) func(http.Handler) http.Hand
 
 			_, err := verifier.Verify(r.Context(), rawToken)
 			if err != nil {
-				http.Error(w, "Unauthorized: "+err.Error(), http.StatusUnauthorized)
+				slog.WarnContext(r.Context(), "Failed to verify OIDC token", "error", err)
+				http.Error(w, "Unauthorized: invalid token", http.StatusUnauthorized)
 				return
 			}
 			next.ServeHTTP(w, r)
