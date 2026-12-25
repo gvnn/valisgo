@@ -281,7 +281,8 @@ func TestOIDCMiddleware(t *testing.T) {
 		authorization string
 		cookie        string
 		wantBody      string // exact 401 body; empty if the request is allowed
-		wantLog       string // substring expected in the server warn log
+		wantLevel     string // expected slog level (e.g. "level=INFO" or "level=WARN")
+		wantLog       string // substring expected in the server log
 	}{
 		{name: "valid bearer token", authorization: "Bearer " + valid},
 		{name: "valid cookie", cookie: valid},
@@ -289,12 +290,12 @@ func TestOIDCMiddleware(t *testing.T) {
 		{name: "other scheme", authorization: "Basic " + valid, wantBody: "Unauthorized: missing token\n"},
 		{name: "no scheme", authorization: valid, wantBody: "Unauthorized: missing token\n"},
 		{name: "empty bearer token", authorization: "Bearer ", wantBody: "Unauthorized: missing token\n"},
-		{name: "expired bearer token", authorization: "Bearer " + expired, wantBody: "Unauthorized: invalid token\n", wantLog: "token is expired"},
-		{name: "expired cookie", cookie: expired, wantBody: "Unauthorized: invalid token\n", wantLog: "token is expired"},
-		{name: "untrusted key", authorization: "Bearer " + untrusted, wantBody: "Unauthorized: invalid token\n", wantLog: "failed to verify signature"},
-		{name: "tampered signature", authorization: "Bearer " + tampered, wantBody: "Unauthorized: invalid token\n", wantLog: "failed to verify signature"},
-		{name: "not a JWT", authorization: "Bearer garbage", wantBody: "Unauthorized: invalid token\n", wantLog: "malformed jwt"},
-		{name: "wrong issuer", authorization: "Bearer " + wrongIssuer, wantBody: "Unauthorized: invalid token\n", wantLog: "issued by a different provider"},
+		{name: "expired bearer token", authorization: "Bearer " + expired, wantBody: "Unauthorized: token expired\n", wantLevel: "level=INFO", wantLog: "token is expired"},
+		{name: "expired cookie", cookie: expired, wantBody: "Unauthorized: token expired\n", wantLevel: "level=INFO", wantLog: "token is expired"},
+		{name: "untrusted key", authorization: "Bearer " + untrusted, wantBody: "Unauthorized: invalid token\n", wantLevel: "level=WARN", wantLog: "failed to verify signature"},
+		{name: "tampered signature", authorization: "Bearer " + tampered, wantBody: "Unauthorized: invalid token\n", wantLevel: "level=WARN", wantLog: "failed to verify signature"},
+		{name: "not a JWT", authorization: "Bearer garbage", wantBody: "Unauthorized: invalid token\n", wantLevel: "level=WARN", wantLog: "malformed jwt"},
+		{name: "wrong issuer", authorization: "Bearer " + wrongIssuer, wantBody: "Unauthorized: invalid token\n", wantLevel: "level=WARN", wantLog: "issued by a different provider"},
 	}
 
 	for _, tc := range tests {
@@ -338,8 +339,8 @@ func TestOIDCMiddleware(t *testing.T) {
 				t.Errorf("got %d %q, want 401 %q", rec.Code, rec.Body, tc.wantBody)
 			}
 			if tc.wantLog != "" {
-				if !strings.Contains(logBuf.String(), "level=WARN") {
-					t.Errorf("log = %q, want level=WARN", logBuf.String())
+				if !strings.Contains(logBuf.String(), tc.wantLevel) {
+					t.Errorf("log = %q, want %s", logBuf.String(), tc.wantLevel)
 				}
 				if !strings.Contains(logBuf.String(), tc.wantLog) {
 					t.Errorf("log = %q, want it to contain %q", logBuf.String(), tc.wantLog)

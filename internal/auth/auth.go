@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -217,6 +218,12 @@ func OIDCMiddleware(verifier *oidc.IDTokenVerifier) func(http.Handler) http.Hand
 
 			_, err := verifier.Verify(r.Context(), rawToken)
 			if err != nil {
+				var expired *oidc.TokenExpiredError
+				if errors.As(err, &expired) {
+					slog.InfoContext(r.Context(), "Rejected expired OIDC token", "error", err)
+					http.Error(w, "Unauthorized: token expired", http.StatusUnauthorized)
+					return
+				}
 				slog.WarnContext(r.Context(), "Failed to verify OIDC token", "error", err)
 				http.Error(w, "Unauthorized: invalid token", http.StatusUnauthorized)
 				return
