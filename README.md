@@ -134,7 +134,7 @@ GOPROXY=http://localhost:9000 go get ...
 valisgo-cli logout
 ```
 
-`login` runs the OAuth2 authorization-code flow: it spins up a short-lived local callback server (`http://127.0.0.1:8585/callback`), opens the browser to the provider, validates a CSRF `state` parameter, exchanges the code for tokens, and stores the **refresh token** in your OS keyring (via `go-keyring`). Only the refresh token is persisted; short-lived access/ID tokens are minted on demand by the proxy.
+`login` runs the OAuth2 authorization-code flow: it spins up a short-lived local callback server (`http://127.0.0.1:8585/callback` by default), opens the browser to the provider, validates a CSRF `state` parameter, exchanges the code for tokens, and stores the **refresh token** in your OS keyring (via `go-keyring`). Only the refresh token is persisted; short-lived access/ID tokens are minted on demand by the proxy.
 
 ### Configuration
 
@@ -146,6 +146,15 @@ Auth flags are global on the CLI (all have env-var equivalents):
 | `--client-id` | `OIDC_CLIENT_ID` | `valisgo-cli`                         | OAuth2 client ID                                                   |
 | `--scopes`    | `OIDC_SCOPES`    | `openid,profile,email,offline_access` | Requested scopes (needs `offline_access` for refresh tokens)       |
 | `--token`     | `VALISGO_TOKEN`  | —                                     | Raw access/ID token; bypasses OIDC login + keyring (useful for CI) |
+
+Login-specific flags:
+
+| Flag             | Env var                      | Default     | Purpose                        |
+| ---------------- | ---------------------------- | ----------- | ------------------------------ |
+| `--port`         | `VALISGO_LOGIN_PORT`         | `8585`      | Local OAuth callback port      |
+| `--bind-address` | `VALISGO_LOGIN_BIND_ADDRESS` | `127.0.0.1` | Local OAuth callback address   |
+
+The resulting `http://<bind-address>:<port>/callback` must be registered as a redirect URI with your OIDC provider. For the bundled Dex, add it to `configs/dex_config.yaml`.
 
 Proxy-specific flags:
 
