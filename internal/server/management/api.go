@@ -13,16 +13,18 @@ import (
 )
 
 type API struct {
-	db              *gorm.DB
 	registryStore   domain.RegistryStore
 	repositoryStore domain.RepositoryStore
 }
 
 func NewAPI(db *gorm.DB) *API {
+	return NewAPIWithStores(store.NewRegistryStore(db), store.NewRepositoryStore(db))
+}
+
+func NewAPIWithStores(registryStore domain.RegistryStore, repositoryStore domain.RepositoryStore) *API {
 	return &API{
-		db:              db,
-		registryStore:   store.NewRegistryStore(db),
-		repositoryStore: store.NewRepositoryStore(db),
+		registryStore:   registryStore,
+		repositoryStore: repositoryStore,
 	}
 }
 
