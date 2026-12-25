@@ -3,6 +3,7 @@ package authapi
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -106,7 +107,8 @@ func (a *API) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 	token, err := a.authenticator.OAuth2Config().Exchange(r.Context(), code)
 	if err != nil {
-		http.Error(w, "Failed to exchange token: "+err.Error(), http.StatusInternalServerError)
+		slog.Error("Failed to exchange OAuth token", "error", err)
+		http.Error(w, "Failed to exchange token", http.StatusInternalServerError)
 		return
 	}
 
